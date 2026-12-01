@@ -8,3 +8,6 @@ class User(AbstractUser):
         CLIENT = 'cliente', 'Cliente'
 
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.CLIENT)
+    organization = models.ForeignKey(
+        'projects.Organization', on_delete=models.PROTECT, null=True, blank=True,
+    )

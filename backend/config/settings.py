@@ -4,7 +4,7 @@ SECRET_KEY = os.environ['DJANGO_SECRET_KEY']
 DEBUG = True  # Solo desarrollo; producción se prepara en la sección 10.
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'backend', 'testserver']
 INSTALLED_APPS = ['django.contrib.auth', 'django.contrib.contenttypes',
-                  'django.contrib.sessions', 'rest_framework', 'accounts', 'core']
+                  'django.contrib.sessions', 'rest_framework', 'accounts', 'core', 'projects']
 MIDDLEWARE = ['django.middleware.security.SecurityMiddleware',
               'django.contrib.sessions.middleware.SessionMiddleware',
               'django.middleware.common.CommonMiddleware',
