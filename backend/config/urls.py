@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from accounts.views import CsrfView, LoginView, LogoutView, MeView
 from core.views import health
 urlpatterns = [
@@ -7,4 +7,5 @@ urlpatterns = [
     path('api/auth/login/', LoginView.as_view()),
     path('api/auth/me/', MeView.as_view()),
     path('api/auth/logout/', LogoutView.as_view()),
+    path('api/', include('projects.urls')),
 ]
