@@ -5,8 +5,8 @@ from rest_framework.pagination import PageNumberPagination
 
 from accounts.models import User
 from projects.models import Organization
-from projects.permissions import IsAgencyAdmin
-from projects.serializers import AccountSerializer, OrganizationSerializer
+from projects.permissions import IsAgencyAdmin, ProjectAccess, visible_projects
+from projects.serializers import AccountSerializer, OrganizationSerializer, ProjectSerializer
 
 
 class AdminPagination(PageNumberPagination):
@@ -30,3 +30,11 @@ class OrganizationViewSet(AdminViewSet):
 class AccountViewSet(AdminViewSet):
     queryset = User.objects.select_related('organization').order_by('id')
     serializer_class = AccountSerializer
+
+
+class ProjectViewSet(AdminViewSet):
+    permission_classes = [ProjectAccess]
+    serializer_class = ProjectSerializer
+
+    def get_queryset(self):
+        return visible_projects(self.request.user).select_related('organization').order_by('id')
