@@ -4,6 +4,7 @@ import { ApiError } from '../../lib/http';
 import { useSession } from '../../session/SessionProvider';
 import { getProject, getProjects, PROJECTS_PAGE_SIZE } from './api';
 import { ProjectForm } from './ProjectForm';
+import { Participants } from './Participants';
 
 type LoadState<T> =
   | { status: 'loading' }
@@ -117,6 +118,8 @@ function ProjectDetail({ id, page }: { id: string; page: number }) {
       </dl>
       </>}
     </article>}
+    {state.status === 'ready' && user?.role === 'administrador'
+      && <Participants key={state.data.id} project={state.data} />}
   </section>;
 }
 

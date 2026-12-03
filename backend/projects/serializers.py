@@ -105,6 +105,10 @@ class ProjectSerializer(serializers.ModelSerializer):
         return organization
 
 
+class ParticipantAssignmentSerializer(serializers.Serializer):
+    user = serializers.IntegerField(min_value=1, max_value=9223372036854775807)
+
+
 class MembershipSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
     name = serializers.SerializerMethodField()
