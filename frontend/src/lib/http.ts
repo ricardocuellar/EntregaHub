@@ -1,6 +1,35 @@
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data: unknown = null) { super(message); }
 }
+
+export function fieldErrors(error: unknown, names: readonly string[]): Record<string, string[]> {
+  if (!(error instanceof ApiError) || error.status !== 400
+      || !error.data || typeof error.data !== 'object') return {};
+  const data = error.data as Record<string, unknown>;
+  return Object.fromEntries(names.map(name => {
+    const value = data[name];
+    return [name, Array.isArray(value)
+      ? value.filter((message): message is string => typeof message === 'string' && message.trim().length > 0)
+      : []];
+  }));
+}
+
+export function apiErrorMessage(error: unknown, fallback: string, fields: Record<string, string[]> = {}) {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return 'Sin permiso o sesión caducada. Vuelve a iniciar sesión.';
+    if (error.data && typeof error.data === 'object') {
+      const messages = Object.entries(error.data).flatMap(([field, value]) => {
+        if (fields[field]?.length) return [];
+        return (Array.isArray(value) ? value : [value])
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map(item => `${field}: ${item}`);
+      });
+      if (messages.length) return messages.join(' ');
+    }
+  }
+  return Object.values(fields).some(messages => messages.length) ? '' : fallback;
+}
+
 let csrfToken: string | null = null;
 let csrfRequest: Promise<void> | null = null;
 

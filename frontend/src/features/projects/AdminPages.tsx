@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate } from 'react-router-dom';
-import { ApiError } from '../../lib/http';
+import { apiErrorMessage, fieldErrors } from '../../lib/http';
 import { useSession } from '../../session/SessionProvider';
 import { allPages, send } from './api';
 
@@ -20,42 +20,35 @@ const roleNames: Record<Role, string> = {
 };
 
 function errorMessage(error: unknown) {
-  if (error instanceof ApiError) {
-    if (error.status === 403) return 'Sin permiso o sesión caducada. Vuelve a iniciar sesión.';
-    if (error.data && typeof error.data === 'object') {
-      const messages = Object.entries(error.data).flatMap(([field, value]) => {
-        const values = Array.isArray(value) ? value : [value];
-        return values.filter((item): item is string => typeof item === 'string')
-          .map(item => `${field}: ${item}`);
-      });
-      if (messages.length) return messages.join(' ');
-    }
-  }
-  return 'No se pudo completar la solicitud. Inténtalo de nuevo.';
+  return apiErrorMessage(error, 'No se pudo completar la solicitud. Inténtalo de nuevo.');
 }
 
 // El bloqueo inmediato evita envíos duplicados antes del siguiente render.
-function useSubmission(onBusyChange: (busy: boolean) => void) {
+function useSubmission(onBusyChange: (busy: boolean) => void, names: readonly string[]) {
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [fields, setFields] = useState<Record<string, string[]>>({});
   async function submit(action: () => Promise<void>) {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
     onBusyChange(true);
     setError('');
+    setFields({});
     try {
       await action();
     } catch (error) {
-      setError(errorMessage(error));
+      const fields = fieldErrors(error, names);
+      setFields(fields);
+      setError(apiErrorMessage(error, 'No se pudo completar la solicitud. Inténtalo de nuevo.', fields));
     } finally {
       sending.current = false;
       setBusy(false);
       onBusyChange(false);
     }
   }
-  return { busy, error, submit };
+  return { busy, error, fields, submit };
 }
 
 function ClientForm({ client, onSaved, onCancel, onBusyChange }: {
@@ -65,7 +58,7 @@ function ClientForm({ client, onSaved, onCancel, onBusyChange }: {
   onBusyChange: (busy: boolean) => void;
 }) {
   const [name, setName] = useState(client?.name ?? '');
-  const { busy, error, submit } = useSubmission(onBusyChange);
+  const { busy, error, fields, submit } = useSubmission(onBusyChange, ['name']);
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void submit(async () => {
@@ -81,8 +74,13 @@ function ClientForm({ client, onSaved, onCancel, onBusyChange }: {
       <fieldset disabled={busy} className="admin-fields">
         <label htmlFor="client-name">Nombre del cliente
           <input id="client-name" name="name" required maxLength={150}
+            aria-invalid={!!fields.name?.length || undefined}
+            aria-describedby={fields.name?.length ? 'client-name-errors' : undefined}
             value={name} onChange={event => setName(event.target.value)} />
         </label>
+        {!!fields.name?.length && <div id="client-name-errors" role="alert">
+          {fields.name.map((message, index) => <p key={index}>{message}</p>)}
+        </div>}
         <div className="row">
           <button type="submit">{busy ? 'Guardando…' : 'Guardar cliente'}</button>
           {client && <button type="button" className="secondary" onClick={onCancel}>Cancelar</button>}
@@ -106,7 +104,8 @@ function AccountForm({ account, clients, onSaved, onCancel, onBusyChange }: {
   const [organization, setOrganization] = useState(account?.organization?.toString() ?? '');
   const [active, setActive] = useState(account?.is_active ?? true);
   const [password, setPassword] = useState('');
-  const { busy, error, submit } = useSubmission(onBusyChange);
+  const { busy, error, fields, submit } = useSubmission(onBusyChange,
+    ['username', 'first_name', ...(role === 'cliente' ? ['organization'] : []), ...(!account ? ['password'] : [])]);
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void submit(async () => {
@@ -134,12 +133,22 @@ function AccountForm({ account, clients, onSaved, onCancel, onBusyChange }: {
       <fieldset disabled={busy} className="admin-fields">
         <label htmlFor="account-username">Usuario
           <input id="account-username" name="username" required maxLength={150} autoComplete="off"
+            aria-invalid={!!fields.username?.length || undefined}
+            aria-describedby={fields.username?.length ? 'account-username-errors' : undefined}
             value={username} onChange={event => setUsername(event.target.value)} />
         </label>
+        {!!fields.username?.length && <div id="account-username-errors" role="alert">
+          {fields.username.map((message, index) => <p key={index}>{message}</p>)}
+        </div>}
         <label htmlFor="account-name">Nombre público
           <input id="account-name" name="first_name" maxLength={150}
+            aria-invalid={!!fields.first_name?.length || undefined}
+            aria-describedby={fields.first_name?.length ? 'account-name-errors' : undefined}
             value={firstName} onChange={event => setFirstName(event.target.value)} />
         </label>
+        {!!fields.first_name?.length && <div id="account-name-errors" role="alert">
+          {fields.first_name.map((message, index) => <p key={index}>{message}</p>)}
+        </div>}
         {account ? <p>Rol: {roleNames[account.role]} (se conserva)</p> :
           <label htmlFor="account-role">Rol
             <select id="account-role" name="role" value={role} onChange={event => {
@@ -151,19 +160,29 @@ function AccountForm({ account, clients, onSaved, onCancel, onBusyChange }: {
           </label>}
         {role === 'cliente' && <label htmlFor="account-organization">Organización
           <select id="account-organization" name="organization" required value={organization}
+            aria-invalid={!!fields.organization?.length || undefined}
+            aria-describedby={fields.organization?.length ? 'account-organization-errors' : undefined}
             onChange={event => setOrganization(event.target.value)}>
             <option value="">Selecciona un cliente</option>
             {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
           </select>
         </label>}
+        {role === 'cliente' && !!fields.organization?.length && <div id="account-organization-errors" role="alert">
+          {fields.organization.map((message, index) => <p key={index}>{message}</p>)}
+        </div>}
         {role === 'cliente' && clients.length === 0 && <p role="status">Crea un cliente para poder asignar su organización.</p>}
         {account ? <label className="row" htmlFor="account-active">
           <input id="account-active" name="is_active" type="checkbox" checked={active}
             onChange={event => setActive(event.target.checked)} /> Cuenta activa
         </label> : <label htmlFor="account-password">Contraseña inicial
           <input id="account-password" name="password" type="password" autoComplete="new-password" required
+            aria-invalid={!!fields.password?.length || undefined}
+            aria-describedby={fields.password?.length ? 'account-password-errors' : undefined}
             value={password} onChange={event => setPassword(event.target.value)} />
         </label>}
+        {!account && !!fields.password?.length && <div id="account-password-errors" role="alert">
+          {fields.password.map((message, index) => <p key={index}>{message}</p>)}
+        </div>}
         <div className="row">
           <button type="submit">{busy ? 'Guardando…' : 'Guardar cuenta'}</button>
           {account && <button type="button" className="secondary" onClick={onCancel}>Cancelar</button>}
@@ -203,6 +222,10 @@ function Administration({ page }: { page: 'clients' | 'users' }) {
     setEditing(id);
     setSuccess('');
   }
+  function submissionBusyChange(busy: boolean) {
+    setBusy(busy);
+    if (busy) setSuccess('');
+  }
   return <section className="project-area" aria-labelledby="admin-heading">
     <h2 id="admin-heading">{page === 'clients' ? 'Clientes' : 'Cuentas'}</h2>
     {!data && !loadError && <p role="status">Cargando {page === 'clients' ? 'clientes' : 'cuentas y organizaciones'}…</p>}
@@ -211,7 +234,7 @@ function Administration({ page }: { page: 'clients' | 'users' }) {
     {success && <p role="status">{success}</p>}
     {data && (page === 'clients' ? <>
       <ClientForm key={editing ?? 'new'} client={data.clients.find(client => client.id === editing) ?? null}
-        onBusyChange={setBusy} onCancel={() => select(null)} onSaved={client => {
+        onBusyChange={submissionBusyChange} onCancel={() => select(null)} onSaved={client => {
           setData(current => current && { ...current, clients: saved(current.clients, client) });
           setEditing(null);
           setSuccess(editing === null ? 'Cliente creado.' : 'Cliente actualizado.');
@@ -224,7 +247,7 @@ function Administration({ page }: { page: 'clients' | 'users' }) {
       </li>)}</ul>
     </> : <>
       <AccountForm key={editing ?? 'new'} account={data.accounts.find(account => account.id === editing) ?? null}
-        clients={data.clients} onBusyChange={setBusy} onCancel={() => select(null)} onSaved={account => {
+        clients={data.clients} onBusyChange={submissionBusyChange} onCancel={() => select(null)} onSaved={account => {
           setData(current => current && { ...current, accounts: saved(current.accounts, account) });
           setEditing(null);
           setSuccess(editing === null ? 'Cuenta creada.' : 'Cuenta actualizada.');
