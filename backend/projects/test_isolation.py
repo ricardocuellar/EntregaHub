@@ -71,7 +71,8 @@ class ProjectIsolationTests(TestCase):
         self.assertEqual(first['count'], 23)
         self.assertEqual(len(first['results']), 20)
         self.assertIsNone(first['previous'])
-        self.assertEqual(first['next'], 'http://testserver/api/projects/?page=2')
+        self.assertEqual(
+            first['next'], 'http://testserver/api/projects/?page=2')
 
         # Seguir los enlaces reales comprueba también sus destinos y su alcance.
         second = self.get_page(first['next'])
@@ -83,8 +84,10 @@ class ProjectIsolationTests(TestCase):
         self.assertEqual(self.get_page(first['next']), second)
 
         expected_ids = [project.pk for project in self.assigned]
-        self.assertEqual([row['id'] for row in first['results']], expected_ids[:20])
-        self.assertEqual([row['id'] for row in second['results']], expected_ids[20:])
+        self.assertEqual([row['id']
+                         for row in first['results']], expected_ids[:20])
+        self.assertEqual([row['id']
+                         for row in second['results']], expected_ids[20:])
         for row, project in zip(first['results'] + second['results'], self.assigned):
             self.assertEqual(row, {
                 'id': project.pk, 'organization': self.aurora.pk,
@@ -109,18 +112,21 @@ class ProjectIsolationTests(TestCase):
         self.assert_two_isolated_pages()
 
     def test_same_organization_without_membership_has_empty_page_and_no_links(self):
-        self.assertFalse(Membership.objects.filter(user=self.unassigned_client).exists())
+        self.assertFalse(Membership.objects.filter(
+            user=self.unassigned_client).exists())
         self.authenticate(self.unassigned_client)
         self.assertEqual(self.get_page(self.list_url), {
             'count': 0, 'next': None, 'previous': None, 'results': [],
         })
-        self.assertEqual(self.client.get(self.list_url + '?page=2').status_code, 404)
+        self.assertEqual(self.client.get(
+            self.list_url + '?page=2').status_code, 404)
 
     def test_client_without_organization_cannot_use_inconsistent_membership(self):
         user = User.objects.create_user(
             username='cliente.sin.organizacion', password=self.password, role=User.Role.CLIENT,
         )
-        membership = Membership.objects.create(project=self.assigned[0], user=user)
+        membership = Membership.objects.create(
+            project=self.assigned[0], user=user)
         self.assertIsNone(User.objects.get(pk=user.pk).organization_id)
         self.assertTrue(Membership.objects.filter(pk=membership.pk).exists())
         self.authenticate(user)
