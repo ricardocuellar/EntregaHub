@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { AdminPages } from './features/projects/AdminPages';
+import { ProjectArea } from './features/projects/ProjectArea';
 import { ApiError } from './lib/http';
 import { SessionProvider, useSession } from './session/SessionProvider';
 
@@ -92,15 +94,17 @@ function Home() {
     }
   }
 
-  return <Layout actions={<button onClick={logout} disabled={busy}>
+  return <Layout actions={<><Link to="/projects">Proyectos</Link>
+    {session.user.role === 'administrador' && <><Link to="/clients">Clientes</Link><Link to="/users">Cuentas</Link></>}
+    <button onClick={logout} disabled={busy}>
     {busy ? 'Saliendo…' : 'Cerrar sesión'}
-  </button>}><h1>Hola, {session.user.name}</h1><section className="card">
+  </button></>}><h1>Hola, {session.user.name}</h1><section className="card">
     <span className="tag">Sesión activa</span>
     <p>Has iniciado sesión correctamente.</p>
     <p><strong>Usuario:</strong> {session.user.username}</p>
     <p><strong>Rol:</strong> {session.user.role}</p>
     {error && <p role="alert">{error}</p>}
-  </section></Layout>;
+  </section><Outlet /></Layout>;
 }
 
 function SessionRoutes() {
@@ -116,7 +120,13 @@ function SessionRoutes() {
   }
   return <Routes>
     <Route path="/login" element={<Login />} />
-    <Route path="/" element={<Home />} />
+    <Route path="/" element={<Home />}>
+      <Route index element={<Navigate to="/projects" replace />} />
+      <Route path="projects" element={<ProjectArea />} />
+      <Route path="projects/:id" element={<ProjectArea />} />
+      <Route path="clients" element={<AdminPages page="clients" />} />
+      <Route path="users" element={<AdminPages page="users" />} />
+    </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>;
 }
