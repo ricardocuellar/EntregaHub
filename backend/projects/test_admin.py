@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 
 from django.test import Client, TestCase
 
@@ -54,7 +55,7 @@ class AdminApiTests(TestCase):
     def account_data(self, **changes):
         return {
             'username': 'nueva.api', 'first_name': '  Ana  ',
-            'role': User.Role.CLIENT, 'organization': self.organization.pk,
+            'role': User.Role.CLIENT, 'organization': str(self.organization.pk),
             'password': self.password, **changes,
         }
 
@@ -101,8 +102,8 @@ class AdminApiTests(TestCase):
         self.assertFalse(account.is_staff)
         self.assertFalse(account.is_superuser)
         expected = {
-            'id': account.pk, 'username': 'nueva.api', 'first_name': 'Ana',
-            'name': 'Ana', 'role': User.Role.CLIENT, 'organization': self.organization.pk,
+            'id': str(account.pk), 'username': 'nueva.api', 'first_name': 'Ana',
+            'name': 'Ana', 'role': User.Role.CLIENT, 'organization': str(self.organization.pk),
             'organization_name': self.organization.name, 'is_active': True,
         }
         detail = self.request('GET', f'/api/users/{account.pk}/')
@@ -128,6 +129,8 @@ class AdminApiTests(TestCase):
             (self.account_data(username=self.client_user.username), 'username'),
             (self.account_data(organization=None), 'organization'),
             (self.account_data(organization=999999), 'organization'),
+            (self.account_data(organization=str(uuid4())), 'organization'),
+            (self.account_data(organization='no-es-uuid'), 'organization'),
             (self.account_data(is_staff=True), 'is_staff'),
             (self.account_data(is_superuser=True), 'is_superuser'),
         ]
@@ -225,7 +228,7 @@ class AdminApiTests(TestCase):
         ])
         for path, model in (('/api/clients/', Organization), ('/api/users/', User)):
             with self.subTest(path=path):
-                ids = list(model.objects.order_by('id').values_list('id', flat=True))
+                ids = [str(pk) for pk in model.objects.order_by('id').values_list('id', flat=True)]
                 response = self.request('GET', path + '?page_size=1000&ordering=-id')
                 self.assertEqual(response.status_code, 200)
                 page = response.json()
@@ -302,7 +305,13 @@ class AdminApiTests(TestCase):
     def test_unknown_details_return_not_found(self):
         self.token = self.authenticate(self.admin)
         before = self.snapshot()
-        for path in ('/api/clients/999999/', '/api/users/999999/'):
-            for method in ('GET', 'PATCH'):
-                self.assertEqual(self.request(method, path, {'first_name': 'Ausente'}).status_code, 404)
+        for prefix in ('/api/clients/', '/api/users/'):
+            for identifier in ('999999', 'no-es-uuid', str(uuid4())):
+                for method in ('GET', 'PATCH'):
+                    with self.subTest(path=prefix, identifier=identifier, method=method):
+                        response = self.client.generic(
+                            method, f'{prefix}{identifier}/', json.dumps({'first_name': 'Ausente'}),
+                            content_type='application/json', HTTP_X_CSRFTOKEN=self.token,
+                        )
+                        self.assertEqual(response.status_code, 404)
         self.assertEqual(self.snapshot(), before)

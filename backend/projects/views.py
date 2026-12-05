@@ -24,6 +24,7 @@ class AdminPagination(PageNumberPagination):
 class AdminViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                    mixins.CreateModelMixin, mixins.UpdateModelMixin,
                    viewsets.GenericViewSet):
+    lookup_value_converter = 'uuid'
     permission_classes = [IsAgencyAdmin]
     pagination_class = AdminPagination
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
@@ -74,7 +75,7 @@ class ProjectViewSet(AdminViewSet):
             return Response(MembershipSerializer(membership).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['delete'], permission_classes=[IsAgencyAdmin],
-            url_path=r'participants/(?P<user_id>[^/.]+)')
+            url_path='participants/<uuid:user_id>')
     def revoke_participant(self, request, pk=None, user_id=None):
         with transaction.atomic():
             project = get_object_or_404(

@@ -1,5 +1,6 @@
+import uuid
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
@@ -46,6 +47,7 @@ class SeedProjectsDemoTests(TestCase):
         aurora = Organization.objects.get(name='Café Aurora')
         nube = Organization.objects.get(name='Estudio Nube')
         self.assertEqual(Organization.objects.count(), 2)
+        self.assertEqual(Project.objects.count(), 3)
         self.assertEqual(set(Project.objects.values_list('title', 'organization_id')), {
             ('Identidad visual', aurora.pk),
             ('Campaña de temporada', aurora.pk),
@@ -55,20 +57,51 @@ class SeedProjectsDemoTests(TestCase):
         before['organization_id'] = aurora.pk
         self.assertEqual(User.objects.values().get(pk=user.pk), before)
         self.assertEqual(list(Session.objects.values()), sessions)
-        self.assertFalse(Membership.objects.exists())
-        for username, first_name, organization in (
-            ('cliente.nube', 'Nora', nube),
-            ('cliente.sinproyecto', 'Luz', aurora),
+        self.assertEqual(Membership.objects.count(), 3)
+        self.assertEqual(set(Membership.objects.values_list(
+            'user__username', 'project__title', 'project__organization_id',
+        )), {
+            ('colaborador.demo', 'Identidad visual', aurora.pk),
+            ('cliente.demo', 'Identidad visual', aurora.pk),
+            ('cliente.nube', 'Sitio corporativo', nube.pk),
+        })
+        self.assertFalse(Membership.objects.filter(user__username='cliente.sinproyecto').exists())
+        for model in (User, Organization, Project, Membership):
+            for record in model.objects.all():
+                with self.subTest(model=model._meta.label, pk=record.pk):
+                    self.assertIsInstance(record.pk, uuid.UUID)
+                    self.assertEqual(record.pk.version, 4)
+        for account in User.objects.exclude(organization=None):
+            self.assertIsInstance(account.organization_id, uuid.UUID)
+            self.assertEqual(account.organization_id, account.organization.pk)
+        for project in Project.objects.all():
+            self.assertIsInstance(project.organization_id, uuid.UUID)
+            self.assertEqual(project.organization_id, project.organization.pk)
+        for membership in Membership.objects.all():
+            self.assertIsInstance(membership.user_id, uuid.UUID)
+            self.assertIsInstance(membership.project_id, uuid.UUID)
+            self.assertEqual(membership.user_id, membership.user.pk)
+            self.assertEqual(membership.project_id, membership.project.pk)
+        for username, first_name, role, organization in (
+            ('admin.demo', 'Ana', User.Role.ADMIN, None),
+            ('colaborador.demo', 'Leo', User.Role.COLLABORATOR, None),
+            ('cliente.nube', 'Nora', User.Role.CLIENT, nube),
+            ('cliente.sinproyecto', 'Luz', User.Role.CLIENT, aurora),
         ):
             account = User.objects.get(username=username)
             self.assertEqual(account.first_name, first_name)
-            self.assertEqual(account.role, User.Role.CLIENT)
+            self.assertEqual(account.role, role)
             self.assertEqual(account.organization, organization)
             self.assertTrue(account.check_password(self.password))
             self.assertFalse(account.is_staff)
             self.assertFalse(account.is_superuser)
 
+        before = self.snapshot()
+        output += self.run_seed()
+        self.assertEqual(self.snapshot(), before)
+
         user.refresh_from_db()
+        self.assertTrue(user.check_password('Ficticia-anterior-456!'))
         user.set_password('Ficticia-cambiada-789!')
         user.first_name = 'Nombre editado'
         user.email = 'editado@example.test'
@@ -77,7 +110,9 @@ class SeedProjectsDemoTests(TestCase):
         project = Project.objects.get(title='Identidad visual')
         project.description = 'Descripción conservada'
         project.save()
-        Membership.objects.create(project=project, user=user)
+        Membership.objects.create(
+            project=Project.objects.get(title='Campaña de temporada'), user=user,
+        )
         before = self.snapshot()
         with patch.dict('os.environ', {'DEMO_PASSWORD': 'Ficticia-nueva-000!'}):
             output += self.run_seed()
@@ -147,10 +182,16 @@ class SeedProjectsDemoTests(TestCase):
     def test_failure_after_account_updates_rolls_back_entire_load(self):
         User.objects.create_user(username='cliente.demo', role=User.Role.CLIENT)
         before = self.snapshot()
-        with patch.object(Project.objects, 'get_or_create', side_effect=RuntimeError('Fallo simulado')):
-            with self.assertRaisesMessage(RuntimeError, 'Fallo simulado'):
-                self.run_seed()
-        self.assertEqual(self.snapshot(), before)
+        for manager in (Project.objects, Membership.objects):
+            with self.subTest(model=manager.model._meta.label):
+                with patch.object(
+                    manager, 'get_or_create', wraps=manager.get_or_create,
+                    side_effect=[DEFAULT, RuntimeError('Fallo simulado')],
+                ) as create:
+                    with self.assertRaisesMessage(RuntimeError, 'Fallo simulado'):
+                        self.run_seed()
+                self.assertEqual(create.call_count, 2)
+                self.assertEqual(self.snapshot(), before)
 
 
 class ProjectRelationsTests(TestCase):

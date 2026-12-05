@@ -1,6 +1,7 @@
 from queue import Queue
 from threading import Event, Thread
 from types import SimpleNamespace
+from uuid import uuid4
 
 from django.contrib.auth.models import AnonymousUser
 from django.db import close_old_connections, connection, transaction
@@ -39,11 +40,13 @@ class ContractFixtures(TestCase):
 
 class OrganizationContractTests(ContractFixtures):
     def test_trimmed_name_and_exact_output(self):
-        serializer = OrganizationSerializer(data={'name': ' \t Organización nueva \n'})
+        forged_id = str(uuid4())
+        serializer = OrganizationSerializer(data={'id': forged_id, 'name': ' \t Organización nueva \n'})
         self.assertTrue(serializer.is_valid(), serializer.errors)
         organization = serializer.save()
+        self.assertNotEqual(str(organization.pk), forged_id)
         self.assertEqual(organization.name, 'Organización nueva')
-        self.assertEqual(serializer.data, {'id': organization.pk, 'name': 'Organización nueva'})
+        self.assertEqual(serializer.data, {'id': str(organization.pk), 'name': 'Organización nueva'})
         limit = OrganizationSerializer(data={'name': ' ' + 'x' * 150 + ' '})
         self.assertTrue(limit.is_valid(), limit.errors)
         self.assertEqual(len(limit.validated_data['name']), 150)
@@ -63,22 +66,24 @@ class AccountContractTests(ContractFixtures):
     def account_data(self, **changes):
         return {
             'username': 'nueva.contrato', 'first_name': '  Ana  ',
-            'role': User.Role.CLIENT, 'organization': self.organization.pk,
+            'role': User.Role.CLIENT, 'organization': str(self.organization.pk),
             'password': self.password, **changes,
         }
 
     def test_create_hashes_password_and_exposes_only_contract_fields(self):
-        serializer = AccountSerializer(data=self.account_data())
+        forged_id = str(uuid4())
+        serializer = AccountSerializer(data=self.account_data(id=forged_id))
         self.assertTrue(serializer.is_valid(), serializer.errors)
         account = serializer.save()
         account.refresh_from_db()
+        self.assertNotEqual(str(account.pk), forged_id)
         self.assertTrue(account.check_password(self.password))
         self.assertNotEqual(account.password, self.password)
         self.assertFalse(account.is_staff)
         self.assertFalse(account.is_superuser)
         self.assertEqual(serializer.data, {
-            'id': account.pk, 'username': 'nueva.contrato', 'first_name': 'Ana',
-            'name': 'Ana', 'role': User.Role.CLIENT, 'organization': self.organization.pk,
+            'id': str(account.pk), 'username': 'nueva.contrato', 'first_name': 'Ana',
+            'name': 'Ana', 'role': User.Role.CLIENT, 'organization': str(self.organization.pk),
             'organization_name': self.organization.name, 'is_active': True,
         })
         self.assertNotIn(self.password, str(serializer.data))
@@ -105,6 +110,7 @@ class AccountContractTests(ContractFixtures):
             ({'role': 'superadmin'}, 'role'),
             ({'organization': None}, 'organization'),
             ({'organization': 999999}, 'organization'),
+            ({'organization': str(uuid4())}, 'organization'),
             ({'organization': 'inexistente'}, 'organization'),
             ({'role': User.Role.ADMIN}, 'organization'),
             ({'role': User.Role.COLLABORATOR}, 'organization'),
@@ -175,19 +181,19 @@ class AccountContractTests(ContractFixtures):
             if revoked:
                 revoked.delete()
             serializer = AccountSerializer(self.client_user, data={
-                'organization': self.other_organization.pk,
+                'organization': str(self.other_organization.pk),
             }, partial=True)
             self.assert_invalid(serializer, 'organization')
             self.client_user.refresh_from_db()
             self.assertEqual(self.client_user.organization_id, self.organization.pk)
         same = AccountSerializer(self.client_user, data={
-            'organization': self.organization.pk, 'role': User.Role.CLIENT,
+            'organization': str(self.organization.pk), 'role': User.Role.CLIENT,
         }, partial=True)
         self.assertTrue(same.is_valid(), same.errors)
         same.save()
         second.delete()
         serializer = AccountSerializer(self.client_user, data={
-            'organization': self.other_organization.pk,
+            'organization': str(self.other_organization.pk),
         }, partial=True)
         self.assertTrue(serializer.is_valid(), serializer.errors)
         serializer.save()
@@ -198,12 +204,12 @@ class AccountContractTests(ContractFixtures):
         for account in (self.admin, self.collaborator):
             with self.subTest(role=account.role):
                 self.assert_invalid(AccountSerializer(account, data={
-                    'organization': self.organization.pk,
+                    'organization': str(self.organization.pk),
                 }, partial=True), 'organization')
 
     def test_assignment_added_after_validation_blocks_organization_change_at_save(self):
         serializer = AccountSerializer(self.client_user, data={
-            'organization': self.other_organization.pk,
+            'organization': str(self.other_organization.pk),
         }, partial=True)
         self.assertTrue(serializer.is_valid(), serializer.errors)
         Membership.objects.create(project=self.project, user=self.client_user)
@@ -229,7 +235,7 @@ class AccountConcurrencyTests(TransactionTestCase):
             close_old_connections()
             try:
                 serializer = AccountSerializer(User.objects.get(pk=user.pk), data={
-                    'organization': other.pk,
+                    'organization': str(other.pk),
                 }, partial=True)
                 serializer.is_valid(raise_exception=True)
                 saving.set()
@@ -261,24 +267,28 @@ class AccountConcurrencyTests(TransactionTestCase):
 
 class ProjectContractTests(ContractFixtures):
     def test_trimmed_text_and_exact_output(self):
+        forged_id = str(uuid4())
         serializer = ProjectSerializer(data={
-            'organization': self.organization.pk, 'title': ' \n Proyecto nuevo \t',
+            'id': forged_id,
+            'organization': str(self.organization.pk), 'title': ' \n Proyecto nuevo \t',
             'description': '  Descripción nueva  ',
         })
         self.assertTrue(serializer.is_valid(), serializer.errors)
         project = serializer.save()
+        self.assertNotEqual(str(project.pk), forged_id)
+        self.assertEqual(serializer.data['id'], str(project.pk))
         self.assertEqual(project.title, 'Proyecto nuevo')
         self.assertEqual(project.description, 'Descripción nueva')
         self.assertEqual(set(serializer.data), {
             'id', 'organization', 'organization_name', 'title', 'description', 'created_at',
         })
         self.assertEqual(serializer.data['organization_name'], self.organization.name)
-        self.assertEqual(serializer.data['organization'], self.organization.pk)
+        self.assertEqual(serializer.data['organization'], str(self.organization.pk))
 
     def test_optional_description_and_trimmed_limits(self):
         for description in (None, '', ' \n ', ' ' + 'x' * 2000 + ' '):
             with self.subTest(description_length=len(description or '')):
-                data = {'organization': self.organization.pk, 'title': ' ' + 'x' * 150 + ' '}
+                data = {'organization': str(self.organization.pk), 'title': ' ' + 'x' * 150 + ' '}
                 if description is not None:
                     data['description'] = description
                 serializer = ProjectSerializer(data=data)
@@ -295,12 +305,14 @@ class ProjectContractTests(ContractFixtures):
             ({'description': None}, 'description'),
             ({'organization': None}, 'organization'),
             ({'organization': 999999}, 'organization'),
+            ({'organization': str(uuid4())}, 'organization'),
+            ({'organization': 'no-es-uuid'}, 'organization'),
         ):
             with self.subTest(changes=changes):
                 self.assert_invalid(ProjectSerializer(data={
-                    'organization': self.organization.pk, 'title': 'Válido', **changes,
+                    'organization': str(self.organization.pk), 'title': 'Válido', **changes,
                 }), field)
-        self.assert_invalid(ProjectSerializer(data={'organization': self.organization.pk}), 'title')
+        self.assert_invalid(ProjectSerializer(data={'organization': str(self.organization.pk)}), 'title')
         self.assert_invalid(ProjectSerializer(data={'title': 'Válido'}), 'organization')
         self.assertEqual(Project.objects.count(), 3)
 
@@ -321,7 +333,7 @@ class ProjectContractTests(ContractFixtures):
                 self.assertEqual(self.project.title, 'Editado')
                 self.assertEqual(self.project.description, 'Texto')
         self.assert_invalid(ProjectSerializer(self.project, data={
-            'organization': self.other_organization.pk,
+            'organization': str(self.other_organization.pk),
         }, partial=True), 'organization')
         self.project.refresh_from_db()
         self.assertEqual(self.project.organization_id, self.organization.pk)
@@ -329,14 +341,17 @@ class ProjectContractTests(ContractFixtures):
 
 class MembershipContractTests(ContractFixtures):
     def test_identity_comes_from_related_user_despite_forged_fields(self):
+        forged_id = str(uuid4())
         serializer = MembershipSerializer(data={
-            'user': self.client_user.pk, 'username': 'suplantado', 'name': 'Suplantado',
+            'id': forged_id,
+            'user': str(self.client_user.pk), 'username': 'suplantado', 'name': 'Suplantado',
             'role': User.Role.ADMIN, 'is_active': False,
         })
         self.assertTrue(serializer.is_valid(), serializer.errors)
         membership = serializer.save(project=self.project)
+        self.assertNotEqual(str(membership.pk), forged_id)
         self.assertEqual(serializer.data, {
-            'id': membership.pk, 'user': self.client_user.pk,
+            'id': str(membership.pk), 'user': str(self.client_user.pk),
             'username': self.client_user.username, 'name': self.client_user.first_name,
             'role': User.Role.CLIENT, 'is_active': True,
         })
@@ -351,7 +366,8 @@ class MembershipContractTests(ContractFixtures):
         self.assertFalse(data['is_active'])
 
     def test_user_must_be_an_existing_relation(self):
-        for data in ({}, {'user': None}, {'user': 999999}, {'user': 'nombre enviado'}):
+        for data in ({}, {'user': None}, {'user': 999999}, {'user': 'nombre enviado'},
+                     {'user': str(uuid4())}):
             with self.subTest(data=data):
                 self.assert_invalid(MembershipSerializer(data=data), 'user')
         self.assertFalse(Membership.objects.exists())
@@ -377,8 +393,12 @@ class ProjectPermissionTests(ContractFixtures):
         for account in (self.collaborator, self.client_user):
             Membership.objects.create(project=self.project, user=account)
             Membership.objects.create(project=self.foreign, user=account)
-        self.assertEqual(list(visible_projects(self.admin)), [self.project, self.unassigned, self.foreign])
-        self.assertEqual(list(visible_projects(self.collaborator)), [self.project, self.foreign])
+        self.assertEqual(list(visible_projects(self.admin)), sorted(
+            [self.project, self.unassigned, self.foreign], key=lambda project: project.pk,
+        ))
+        self.assertEqual(list(visible_projects(self.collaborator)), sorted(
+            [self.project, self.foreign], key=lambda project: project.pk,
+        ))
         self.assertEqual(list(visible_projects(self.client_user)), [self.project])
         self.assertFalse(visible_projects(AnonymousUser()).exists())
         self.assertFalse(visible_projects(None).exists())

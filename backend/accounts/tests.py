@@ -1,5 +1,6 @@
 from io import StringIO
 from unittest.mock import patch
+from uuid import UUID
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -77,7 +78,7 @@ class SessionApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(set(response.json()), {'csrfToken', 'user'})
         self.assertEqual(response.json()['user'], {
-            'id': self.user.pk, 'username': self.user.username,
+            'id': str(self.user.pk), 'username': self.user.username,
             'name': 'Ana', 'role': User.Role.COLLABORATOR,
         })
         self.assertEqual(response.json()['user'],
@@ -87,6 +88,7 @@ class SessionApiTests(TestCase):
         self.assertNotEqual(self.client.cookies[settings.CSRF_COOKIE_NAME].value, old_cookie)
         self.assertTrue(response.cookies[settings.SESSION_COOKIE_NAME]['httponly'])
         self.assertEqual(self.client.session['_auth_user_id'], str(self.user.pk))
+        self.assertEqual(UUID(self.client.session['_auth_user_id']), self.user.pk)
 
     def test_me_requires_session_and_returns_only_current_public_fields(self):
         response = self.client.get('/api/auth/me/')
@@ -96,7 +98,7 @@ class SessionApiTests(TestCase):
         response = self.client.get('/api/auth/me/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'user': {
-            'id': self.user.pk, 'username': self.user.username,
+            'id': str(self.user.pk), 'username': self.user.username,
             'name': 'Ana', 'role': User.Role.COLLABORATOR,
         }})
         self.assert_not_cached(response)
@@ -111,7 +113,7 @@ class SessionApiTests(TestCase):
                 for response in (login_response, me_response):
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.json()['user'], {
-                        'id': self.user.pk, 'username': self.user.username,
+                        'id': str(self.user.pk), 'username': self.user.username,
                         'name': expected_name, 'role': User.Role.COLLABORATOR,
                     })
                     self.assertNotIn('password', response.json()['user'])

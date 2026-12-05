@@ -7,11 +7,11 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from accounts.models import User
-from projects.models import Organization, Project
+from projects.models import Membership, Organization, Project
 
 
 class Command(BaseCommand):
-    help = 'Carga organizaciones y proyectos ficticios sin crear asignaciones.'
+    help = 'Carga organizaciones, proyectos y asignaciones ficticias en desarrollo.'
 
     def handle(self, *args, **options):
         if not settings.DEBUG:
@@ -34,6 +34,7 @@ class Command(BaseCommand):
                 ('cliente.nube', User.Role.CLIENT, 'Nora', nube),
                 ('cliente.sinproyecto', User.Role.CLIENT, 'Luz', aurora),
             )
+            users = {}
             for username, role, first_name, organization in accounts:
                 user, created = User.objects.select_for_update().get_or_create(
                     username=username,
@@ -57,14 +58,26 @@ class Command(BaseCommand):
                 if username == 'cliente.demo' and user.organization_id is None:
                     user.organization = aurora
                     user.save(update_fields=['organization'])
+                users[username] = user
 
+            projects = {}
             for organization, title in (
                 (aurora, 'Identidad visual'),
                 (aurora, 'Campaña de temporada'),
                 (nube, 'Sitio corporativo'),
             ):
-                Project.objects.get_or_create(organization=organization, title=title)
+                project, _ = Project.objects.get_or_create(organization=organization, title=title)
+                projects[(organization.pk, title)] = project
+
+            for username, organization, title in (
+                ('colaborador.demo', aurora, 'Identidad visual'),
+                ('cliente.demo', aurora, 'Identidad visual'),
+                ('cliente.nube', nube, 'Sitio corporativo'),
+            ):
+                Membership.objects.get_or_create(
+                    project=projects[(organization.pk, title)], user=users[username],
+                )
 
         self.stdout.write(self.style.SUCCESS(
-            'Datos ficticios cargados; cuentas existentes conservadas; sin crear asignaciones.'
+            'Datos ficticios cargados; cuentas existentes conservadas; asignaciones completadas.'
         ))

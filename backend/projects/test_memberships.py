@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
+from uuid import uuid4
 
 from django.db import close_old_connections, connection, transaction
 from django.test import Client, TestCase, TransactionTestCase
@@ -60,7 +61,7 @@ class MembershipApiTests(TestCase):
                                    content_type='application/json', **headers)
 
     def assign(self, user):
-        return self.write('POST', self.url(), {'user': user.pk})
+        return self.write('POST', self.url(), {'user': str(user.pk)})
 
     def test_admin_without_membership_assigns_lists_and_revokes_each_eligible_role(self):
         self.assertFalse(Membership.objects.filter(user=self.admin).exists())
@@ -73,7 +74,7 @@ class MembershipApiTests(TestCase):
                 self.assertEqual(response.status_code, 201)
                 membership = Membership.objects.get(project=self.project, user=user)
                 expected = {
-                    'id': membership.pk, 'user': user.pk, 'username': user.username,
+                    'id': str(membership.pk), 'user': str(user.pk), 'username': user.username,
                     'name': user.first_name or user.username, 'role': user.role, 'is_active': True,
                 }
                 self.assertEqual(response.json(), expected)
@@ -112,17 +113,18 @@ class MembershipApiTests(TestCase):
     def test_invalid_identifiers_never_raise_server_errors(self):
         for data in ({}, {'user': None}, {'user': True}, {'user': []}, {'user': {}},
                      {'user': 'invalido'}, {'user': -1}, {'user': 0},
-                     {'user': 999999}, {'user': 10**100}):
+                     {'user': 999999}, {'user': 10**100}, {'user': str(uuid4())},
+                     {'user': '00000000-0000-0000-0000-00000000000z'}):
             with self.subTest(data=data):
                 self.assertEqual(self.write('POST', self.url(), data).status_code, 400)
-        for user in ('invalido', '-1', '0', '999999', str(10**100)):
+        for user in ('invalido', '-1', '0', '999999', str(10**100), str(uuid4())):
             with self.subTest(user=user):
-                self.assertIn(self.write('DELETE', self.url(user)).status_code, (400, 404))
-        for project in ('invalido', '-1', '999999', str(10**100)):
+                self.assertEqual(self.write('DELETE', self.url(user)).status_code, 404)
+        for project in ('invalido', '-1', '999999', str(10**100), str(uuid4())):
             with self.subTest(project=project):
                 path = self.url(project=project)
                 self.assertEqual(self.client.get(path).status_code, 404)
-                self.assertEqual(self.write('POST', path, {'user': self.customer.pk}).status_code, 404)
+                self.assertEqual(self.write('POST', path, {'user': str(self.customer.pk)}).status_code, 404)
                 self.assertEqual(self.write('DELETE', f'{path}{self.customer.pk}/').status_code, 404)
         self.assertFalse(Membership.objects.exists())
 
@@ -144,7 +146,7 @@ class MembershipApiTests(TestCase):
                 with self.subTest(role=user.role, project=project.pk):
                     path = self.url(project=project.pk)
                     self.assertEqual(self.client.get(path).status_code, 403)
-                    self.assertEqual(self.write('POST', path, {'user': self.customer.pk}).status_code, 403)
+                    self.assertEqual(self.write('POST', path, {'user': str(self.customer.pk)}).status_code, 403)
                     self.assertEqual(self.write('DELETE', f'{path}{user.pk}/').status_code, 403)
             self.assertEqual(list(Membership.objects.order_by('pk').values()), before)
 
@@ -155,14 +157,14 @@ class MembershipApiTests(TestCase):
             for method, path in (('GET', self.url()), ('POST', self.url()),
                                  ('DELETE', self.url(self.customer.pk))):
                 with self.subTest(method=method, authenticated=client is self.client):
-                    response = client.generic(method, path, json.dumps({'user': self.customer.pk}),
+                    response = client.generic(method, path, json.dumps({'user': str(self.customer.pk)}),
                                               content_type='application/json', HTTP_X_CSRFTOKEN=self.token)
                     self.assertEqual(response.status_code, 403)
         self.assertFalse(Membership.objects.exists())
 
     def test_assigned_account_organization_cannot_change_until_all_memberships_revoked(self):
         self.assertEqual(self.assign(self.customer).status_code, 201)
-        for organization in (self.other_organization.pk, None):
+        for organization in (str(self.other_organization.pk), None):
             response = self.write('PATCH', f'/api/users/{self.customer.pk}/', {'organization': organization})
             self.assertEqual(response.status_code, 400)
             self.assertIn('organization', response.json())
@@ -170,7 +172,7 @@ class MembershipApiTests(TestCase):
             self.assertEqual(self.customer.organization_id, self.organization.pk)
         self.assertEqual(self.write('DELETE', self.url(self.customer.pk)).status_code, 204)
         response = self.write('PATCH', f'/api/users/{self.customer.pk}/', {
-            'organization': self.other_organization.pk,
+            'organization': str(self.other_organization.pk),
         })
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.assign(self.customer).status_code, 400)
@@ -178,7 +180,7 @@ class MembershipApiTests(TestCase):
     def test_real_session_writes_require_csrf_and_preserve_memberships(self):
         membership = Membership.objects.create(project=self.project, user=self.customer)
         for method, path, data in (
-            ('POST', self.url(), {'user': self.collaborator.pk}),
+            ('POST', self.url(), {'user': str(self.collaborator.pk)}),
             ('DELETE', self.url(self.customer.pk), {}),
         ):
             for headers in ({}, {'HTTP_X_CSRFTOKEN': 'invalido'}, {
@@ -195,13 +197,14 @@ class MembershipApiTests(TestCase):
         for index in range(21):
             user = User.objects.create_user(username=f'participante.{index}', role=User.Role.COLLABORATOR)
             memberships.append(Membership.objects.create(project=self.project, user=user))
+        memberships.sort(key=lambda membership: membership.pk)
         User.objects.filter(pk=memberships[0].user_id).update(is_active=False)
         first = self.client.get(self.url()).json()
         self.assertEqual(first['count'], 21)
-        self.assertEqual([row['id'] for row in first['results']], [item.pk for item in memberships[:20]])
+        self.assertEqual([row['id'] for row in first['results']], [str(item.pk) for item in memberships[:20]])
         self.assertFalse(first['results'][0]['is_active'])
         second = self.client.get(first['next']).json()
-        self.assertEqual([row['id'] for row in second['results']], [memberships[-1].pk])
+        self.assertEqual([row['id'] for row in second['results']], [str(memberships[-1].pk)])
         self.assertIsNone(second['next'])
         self.assertEqual(self.write('DELETE', self.url(memberships[0].user_id)).status_code, 204)
 
@@ -231,7 +234,7 @@ class MembershipConcurrencyTests(TransactionTestCase):
                 return execute(sql, params, many, context)
 
             with connection.execute_wrapper(observe_lock):
-                return client.post(self.path, {'user': self.user.pk}, format='json').status_code
+                return client.post(self.path, {'user': str(self.user.pk)}, format='json').status_code
         finally:
             connection.close()
 

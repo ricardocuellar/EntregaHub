@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.db import connection
 from django.test import Client, TestCase
 
@@ -40,6 +42,7 @@ class ProjectIsolationTests(TestCase):
         Membership.objects.bulk_create([
             Membership(project=project, user=cls.client_user) for project in cls.assigned
         ])
+        cls.assigned.sort(key=lambda project: project.pk)
 
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True)
@@ -83,14 +86,14 @@ class ProjectIsolationTests(TestCase):
         self.assertEqual(self.get_page(second['previous']), first)
         self.assertEqual(self.get_page(first['next']), second)
 
-        expected_ids = [project.pk for project in self.assigned]
+        expected_ids = [str(project.pk) for project in self.assigned]
         self.assertEqual([row['id']
                          for row in first['results']], expected_ids[:20])
         self.assertEqual([row['id']
                          for row in second['results']], expected_ids[20:])
         for row, project in zip(first['results'] + second['results'], self.assigned):
             self.assertEqual(row, {
-                'id': project.pk, 'organization': self.aurora.pk,
+                'id': str(project.pk), 'organization': str(self.aurora.pk),
                 'organization_name': self.aurora.name, 'title': project.title,
                 'description': project.description,
                 'created_at': project.created_at.isoformat().replace('+00:00', 'Z'),
@@ -133,7 +136,8 @@ class ProjectIsolationTests(TestCase):
         self.assertEqual(self.get_page(self.list_url), {
             'count': 0, 'next': None, 'previous': None, 'results': [],
         })
-        missing = self.client.get(self.list_url + '999999/').json()
+        self.assertEqual(self.client.get(self.list_url + '999999/').status_code, 404)
+        missing = self.client.get(f'{self.list_url}{uuid4()}/').json()
         for project in (self.assigned[0], self.unassigned, self.foreign):
             with self.subTest(project=project.pk):
                 response = self.client.get(f'{self.list_url}{project.pk}/')

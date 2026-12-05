@@ -17,6 +17,10 @@ class OrganizationSerializer(serializers.ModelSerializer):
 
 
 class AccountSerializer(serializers.ModelSerializer):
+    organization = serializers.PrimaryKeyRelatedField(
+        queryset=Organization.objects.all(), pk_field=serializers.UUIDField(format='hex_verbose'),
+        required=False, allow_null=True,
+    )
     name = serializers.SerializerMethodField()
     organization_name = serializers.CharField(source='organization.name', read_only=True, default=None)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
@@ -83,6 +87,9 @@ class AccountSerializer(serializers.ModelSerializer):
 
 
 class ProjectSerializer(serializers.ModelSerializer):
+    organization = serializers.PrimaryKeyRelatedField(
+        queryset=Organization.objects.all(), pk_field=serializers.UUIDField(format='hex_verbose'),
+    )
     organization_name = serializers.CharField(source='organization.name', read_only=True)
     title = serializers.CharField(min_length=1, max_length=150, trim_whitespace=True)
     description = serializers.CharField(
@@ -106,10 +113,13 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 
 class ParticipantAssignmentSerializer(serializers.Serializer):
-    user = serializers.IntegerField(min_value=1, max_value=9223372036854775807)
+    user = serializers.UUIDField(format='hex_verbose')
 
 
 class MembershipSerializer(serializers.ModelSerializer):
+    user = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(), pk_field=serializers.UUIDField(format='hex_verbose'),
+    )
     username = serializers.CharField(source='user.username', read_only=True)
     name = serializers.SerializerMethodField()
     role = serializers.CharField(source='user.role', read_only=True)

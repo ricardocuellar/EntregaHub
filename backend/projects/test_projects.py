@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 
 from django.test import Client, TestCase
 
@@ -70,7 +71,7 @@ class ProjectApiTests(TestCase):
 
     def project_data(self, **changes):
         return {
-            'organization': self.aurora.pk, 'title': '  Proyecto nuevo  ',
+            'organization': str(self.aurora.pk), 'title': '  Proyecto nuevo  ',
             'description': '  Descripción nueva  ', **changes,
         }
 
@@ -89,16 +90,17 @@ class ProjectApiTests(TestCase):
                 self.assertEqual(response.json()['count'], len(visible))
                 self.assertEqual(
                     [item['id'] for item in response.json()['results']],
-                    [project.pk for project in visible],
+                    sorted(str(project.pk) for project in visible),
                 )
-                missing = self.request('GET', '/api/projects/999999/')
+                self.assertEqual(self.client.get('/api/projects/999999/').status_code, 404)
+                missing = self.request('GET', f'/api/projects/{uuid4()}/')
                 self.assertEqual(missing.status_code, 404)
                 for project in projects:
                     detail = self.request('GET', f'/api/projects/{project.pk}/')
                     if project in visible:
                         self.assertEqual(detail.status_code, 200)
                         self.assertEqual(detail.json(), {
-                            'id': project.pk, 'organization': project.organization_id,
+                            'id': str(project.pk), 'organization': str(project.organization_id),
                             'organization_name': project.organization.name,
                             'title': project.title, 'description': project.description,
                             'created_at': project.created_at.isoformat().replace('+00:00', 'Z'),
@@ -116,10 +118,10 @@ class ProjectApiTests(TestCase):
         response = self.request('GET')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['count'], 1)
-        self.assertEqual([row['id'] for row in response.json()['results']], [self.assigned.pk])
+        self.assertEqual([row['id'] for row in response.json()['results']], [str(self.assigned.pk)])
         direct = self.request('GET', f'/api/projects/{self.foreign.pk}/')
         self.assertEqual(direct.status_code, 404)
-        self.assertEqual(direct.json(), self.request('GET', '/api/projects/999999/').json())
+        self.assertEqual(direct.json(), self.request('GET', f'/api/projects/{uuid4()}/').json())
         for result in (response, direct):
             self.assertNotIn(self.foreign.title, result.content.decode())
             self.assertNotIn(self.foreign.description, result.content.decode())
@@ -133,7 +135,7 @@ class ProjectApiTests(TestCase):
                 self.assertEqual(self.request('GET', path).status_code, 200)
                 Membership.objects.filter(project=self.assigned, user=user).delete()
                 self.assertEqual(self.request('GET', path).status_code, 404)
-                self.assertNotIn(self.assigned.pk, [
+                self.assertNotIn(str(self.assigned.pk), [
                     row['id'] for row in self.request('GET').json()['results']
                 ])
 
@@ -164,14 +166,14 @@ class ProjectApiTests(TestCase):
                 self.assertEqual(project.created_at, created_at)
                 self.assertEqual(response.json()['organization_name'], 'Aurora')
         self.assertEqual(Project.objects.count(), 4)
-        same = self.request('PATCH', f'/api/projects/{project.pk}/', {'organization': self.aurora.pk})
+        same = self.request('PATCH', f'/api/projects/{project.pk}/', {'organization': str(self.aurora.pk)})
         self.assertEqual(same.status_code, 200)
 
     def test_admin_cannot_reassign_project_to_another_organization(self):
         self.authenticate(self.admin)
         before = self.snapshot()
         response = self.request('PATCH', f'/api/projects/{self.assigned.pk}/', {
-            'organization': self.nube.pk, 'title': 'No debe guardarse',
+            'organization': str(self.nube.pk), 'title': 'No debe guardarse',
         })
         self.assertEqual(response.status_code, 400)
         self.assertIn('organization', response.json())
@@ -185,6 +187,8 @@ class ProjectApiTests(TestCase):
             ({'title': 'Sin organización'}, 'organization'),
             (self.project_data(title=' \n '), 'title'),
             (self.project_data(organization=999999), 'organization'),
+            (self.project_data(organization=str(uuid4())), 'organization'),
+            (self.project_data(organization='no-es-uuid'), 'organization'),
         ):
             with self.subTest(data=data):
                 response = self.request('POST', data=data)
@@ -254,7 +258,7 @@ class ProjectApiTests(TestCase):
         ):
             with self.subTest(user=user.username):
                 self.authenticate(user)
-                expected = [project.pk for project in base + extra]
+                expected = sorted(str(project.pk) for project in base + extra)
                 response = self.request('GET', '/api/projects/?page_size=1000&ordering=-id')
                 self.assertEqual(response.status_code, 200)
                 first = response.json()
