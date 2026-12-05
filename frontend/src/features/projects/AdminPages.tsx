@@ -4,14 +4,14 @@ import { apiErrorMessage, fieldErrors } from '../../lib/http';
 import { useSession } from '../../session/SessionProvider';
 import { allPages, send } from './api';
 
-type Client = { id: number; name: string };
+type Client = { id: string; name: string };
 type Role = 'administrador' | 'colaborador' | 'cliente';
 type Account = {
-  id: number;
+  id: string;
   username: string;
   first_name: string;
   role: Role;
-  organization: number | null;
+  organization: string | null;
   organization_name: string | null;
   is_active: boolean;
 };
@@ -101,7 +101,7 @@ function AccountForm({ account, clients, onSaved, onCancel, onBusyChange }: {
   const [username, setUsername] = useState(account?.username ?? '');
   const [firstName, setFirstName] = useState(account?.first_name ?? '');
   const [role, setRole] = useState<Role>(account?.role ?? 'cliente');
-  const [organization, setOrganization] = useState(account?.organization?.toString() ?? '');
+  const [organization, setOrganization] = useState(account?.organization ?? '');
   const [active, setActive] = useState(account?.is_active ?? true);
   const [password, setPassword] = useState('');
   const { busy, error, fields, submit } = useSubmission(onBusyChange,
@@ -111,7 +111,7 @@ function AccountForm({ account, clients, onSaved, onCancel, onBusyChange }: {
     void submit(async () => {
       const publicData = {
         username: username.trim(), first_name: firstName.trim(),
-        organization: role === 'cliente' && organization ? Number(organization) : null,
+        organization: role === 'cliente' && organization ? organization : null,
       };
       try {
         const saved = await send<Account>(account ? `/api/users/${account.id}/` : '/api/users/',
@@ -197,7 +197,7 @@ function Administration({ page }: { page: 'clients' | 'users' }) {
   const [data, setData] = useState<{ clients: Client[]; accounts: Account[] } | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -214,11 +214,11 @@ function Administration({ page }: { page: 'clients' | 'users' }) {
     return () => { active = false; controller.abort(); };
   }, [page, attempt]);
 
-  function saved<T extends { id: number }>(rows: T[], item: T) {
+  function saved<T extends { id: string }>(rows: T[], item: T) {
     return rows.some(row => row.id === item.id)
       ? rows.map(row => row.id === item.id ? item : row) : [...rows, item];
   }
-  function select(id: number | null) {
+  function select(id: string | null) {
     setEditing(id);
     setSuccess('');
   }

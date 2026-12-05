@@ -3,7 +3,7 @@ import { apiErrorMessage, fieldErrors } from '../../lib/http';
 import { allPages, send } from './api';
 import type { Project } from './types';
 
-type Client = { id: number; name: string };
+type Client = { id: string; name: string };
 
 export function ProjectForm({ project, onSaved, onCancel }: {
   project?: Project;
@@ -47,7 +47,7 @@ export function ProjectForm({ project, onSaved, onCancel }: {
     try {
       const fields = { title: title.trim(), description: description.trim() };
       await send<Project>(project ? `/api/projects/${project.id}/` : '/api/projects/',
-        project ? 'PATCH' : 'POST', project ? fields : { ...fields, organization: Number(organization) });
+        project ? 'PATCH' : 'POST', project ? fields : { ...fields, organization });
       onSaved();
     } catch (error) {
       const fields = fieldErrors(error, ['organization', 'title', 'description']);

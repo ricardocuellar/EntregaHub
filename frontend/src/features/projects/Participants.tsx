@@ -5,11 +5,11 @@ import type { Project } from './types';
 
 type Role = 'administrador' | 'colaborador' | 'cliente';
 type Account = {
-  id: number; username: string; name: string; role: Role;
-  organization: number | null; is_active: boolean;
+  id: string; username: string; name: string; role: Role;
+  organization: string | null; is_active: boolean;
 };
 type Participant = {
-  id: number; user: number; username: string; name: string; role: Role; is_active: boolean;
+  id: string; user: string; username: string; name: string; role: Role; is_active: boolean;
 };
 const roleNames: Record<Role, string> = {
   administrador: 'Administrador', colaborador: 'Colaborador', cliente: 'Cliente',
@@ -59,7 +59,7 @@ export function Participants({ project }: { project: Project }) {
       || (account.role === 'cliente' && account.organization === project.organization))
     && !data.participants.some(participant => participant.user === account.id)) ?? [];
 
-  async function change(method: 'POST' | 'DELETE', user: number) {
+  async function change(method: 'POST' | 'DELETE', user: string) {
     if (sending.current || !data) return;
     sending.current = true;
     setBusy(true);
@@ -85,8 +85,8 @@ export function Participants({ project }: { project: Project }) {
 
   function assign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selected && eligible.some(account => account.id === Number(selected))) {
-      void change('POST', Number(selected));
+    if (selected && eligible.some(account => account.id === selected)) {
+      void change('POST', selected);
     }
   }
 

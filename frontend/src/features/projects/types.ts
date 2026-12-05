@@ -1,6 +1,6 @@
 export type Project = {
-  id: number;
-  organization: number;
+  id: string;
+  organization: string;
   organization_name: string;
   title: string;
   description: string;

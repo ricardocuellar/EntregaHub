@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../lib/http';
 
-type User = { id: number; username: string; name: string; role: string };
+type User = { id: string; username: string; name: string; role: string };
 type SessionState =
   | { status: 'checking' | 'error'; user: null }
   | { status: 'ready'; user: User | null };
