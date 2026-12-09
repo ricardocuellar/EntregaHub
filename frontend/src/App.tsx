@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-rout
 import { Layout } from './components/Layout';
 import { AdminPages } from './features/projects/AdminPages';
 import { ProjectArea } from './features/projects/ProjectArea';
+import { DeliverableArea } from './features/deliveries/DeliverableArea';
 import { ApiError } from './lib/http';
 import { SessionProvider, useSession } from './session/SessionProvider';
 
@@ -124,6 +125,7 @@ function SessionRoutes() {
       <Route index element={<Navigate to="/projects" replace />} />
       <Route path="projects" element={<ProjectArea />} />
       <Route path="projects/:id" element={<ProjectArea />} />
+      <Route path="deliverables/:id" element={<DeliverableArea />} />
       <Route path="clients" element={<AdminPages page="clients" />} />
       <Route path="users" element={<AdminPages page="users" />} />
     </Route>

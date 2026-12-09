@@ -5,6 +5,7 @@ import { useSession } from '../../session/SessionProvider';
 import { getProject, getProjects, PROJECTS_PAGE_SIZE } from './api';
 import { ProjectForm } from './ProjectForm';
 import { Participants } from './Participants';
+import { positivePage, ProjectDeliverables } from '../deliveries/DeliverableArea';
 
 type LoadState<T> =
   | { status: 'loading' }
@@ -84,7 +85,7 @@ function ProjectList({ page }: { page: number }) {
   </section>;
 }
 
-function ProjectDetail({ id, page }: { id: string; page: number }) {
+function ProjectDetail({ id, page, deliverablesPage }: { id: string; page: number; deliverablesPage: number }) {
   const { user } = useSession();
   const [editing, setEditing] = useState(false);
   const [success, setSuccess] = useState('');
@@ -120,6 +121,8 @@ function ProjectDetail({ id, page }: { id: string; page: number }) {
     </article>}
     {state.status === 'ready' && user?.role === 'administrador'
       && <Participants key={state.data.id} project={state.data} />}
+    {state.status === 'ready' && <ProjectDeliverables project={state.data.id}
+      projectPage={page} page={deliverablesPage} />}
   </section>;
 }
 
@@ -129,10 +132,11 @@ export function ProjectArea() {
   const session = useSession();
   const requestedPage = Number(search.get('page') ?? '1');
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const deliverablesPage = positivePage(search.get('deliverablesPage'));
   // Reiniciar también antes del efecto evita mostrar datos de la ruta anterior
   // durante el primer render de otra ruta o de otra cuenta.
-  const key = `${session.user?.id}:${id ?? 'list'}:${page}`;
+  const key = `${session.user?.id}:${id ?? 'list'}:${page}:${deliverablesPage}`;
   return id === undefined
     ? <ProjectList key={key} page={page} />
-    : <ProjectDetail key={key} id={id} page={page} />;
+    : <ProjectDetail key={key} id={id} page={page} deliverablesPage={deliverablesPage} />;
 }
