@@ -24,6 +24,12 @@ export function getVersions(deliverable: string, page: number, signal?: AbortSig
   return api<Page<DeliveryVersion>>(`${versionsPath(deliverable)}?page=${page}`, { signal });
 }
 
+export async function getVersion(deliverable: string, id: string, signal?: AbortSignal) {
+  const version = await api<DeliveryVersion>(`/api/versions/${encodeURIComponent(id)}/`, { signal });
+  if (version.deliverable !== deliverable) throw new ApiError(404, 'Versión no disponible.');
+  return version;
+}
+
 export function uploadVersion(deliverable: string, pdf: File, signal?: AbortSignal) {
   const body = new FormData();
   body.append('pdf', pdf);
