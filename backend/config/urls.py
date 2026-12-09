@@ -8,4 +8,5 @@ urlpatterns = [
     path('api/auth/me/', MeView.as_view()),
     path('api/auth/logout/', LogoutView.as_view()),
     path('api/', include('projects.urls')),
+    path('api/', include('deliveries.urls')),
 ]
