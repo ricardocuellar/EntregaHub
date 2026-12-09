@@ -126,7 +126,8 @@ class VersionApiTests(VersionFixtures, TestCase):
         self.assertLessEqual(before, version.created_at)
         self.assertLessEqual(version.created_at, after)
         data = response.json()
-        self.assertEqual(set(data), {'id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status'})
+        self.assertEqual(set(data), {'id', 'deliverable', 'number', 'author', 'author_name', 'created_at',
+                                    'status', 'download_url'})
         self.assertEqual(data['id'], str(version.pk))
         self.assertEqual(data['deliverable'], str(self.deliverable.pk))
         self.assertEqual(data['author'], str(self.collaborator.pk))
@@ -146,6 +147,7 @@ class VersionApiTests(VersionFixtures, TestCase):
             'id': str(uuid.uuid4()), 'deliverable': str(self.other_deliverable.pk), 'number': '7',
             'author': str(self.admin.pk), 'author_name': 'Suplantado',
             'created_at': '2000-01-01T00:00:00Z', 'status': 'aprobada',
+            'download_url': '/archivo-recibido.pdf',
         }.items():
             for supplied in (value, ''):
                 with self.subTest(field=field, supplied=supplied):
@@ -318,7 +320,8 @@ class VersionApiTests(VersionFixtures, TestCase):
         self.assertIsNone(second['next'])
         self.assertEqual([row['id'] for row in first['results'] + second['results']], [str(v.pk) for v in visible])
         for row in first['results'] + second['results']:
-            self.assertEqual(set(row), {'id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status'})
+            self.assertEqual(set(row), {'id', 'deliverable', 'number', 'author', 'author_name', 'created_at',
+                                       'status', 'download_url'})
         listing = self.client.get(f'/api/projects/{self.project.pk}/deliverables/').json()
         self.assertEqual(listing['count'], 1)
         self.assertEqual([row['id'] for row in listing['results']], [str(self.deliverable.pk)])
@@ -357,7 +360,7 @@ class VersionApiTests(VersionFixtures, TestCase):
         self.assertEqual(self.client.get(self.versions_url()).status_code, 403)
         self.assertEqual(self.client.get(self.detail_url(version)).status_code, 403)
 
-    def test_no_version_mutation_or_file_endpoint(self):
+    def test_no_version_mutation_or_alternative_file_endpoint(self):
         version = self.fixture_version('aprobada')
         self.authenticate(self.admin)
         before = self.file_snapshot()
@@ -367,7 +370,7 @@ class VersionApiTests(VersionFixtures, TestCase):
                                                           HTTP_X_CSRFTOKEN=self.token).status_code, (403, 405))
         self.assertEqual(self.client.post(self.detail_url(version), {}, HTTP_X_CSRFTOKEN=self.token).status_code, 405)
         for url in (f'/media/{version.pdf.name}', f'/private_files/{version.pdf.name}',
-                    self.detail_url(version) + 'pdf/', self.detail_url(version) + 'download/'):
+                    self.detail_url(version) + 'pdf/'):
             self.assertEqual(self.client.get(url).status_code, 404)
         version.refresh_from_db()
         self.assertEqual(version.status, 'aprobada')

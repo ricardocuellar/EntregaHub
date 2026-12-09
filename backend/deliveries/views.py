@@ -1,5 +1,6 @@
+from django.http import FileResponse, Http404
 from django.utils.decorators import method_decorator
-from django.views.decorators.cache import never_cache
+from django.views.decorators.cache import cache_control, never_cache
 from django.db.models import Exists, OuterRef
 from rest_framework.generics import ListCreateAPIView, RetrieveAPIView, get_object_or_404
 from rest_framework.pagination import PageNumberPagination
@@ -96,3 +97,26 @@ class VersionDetailView(RetrieveAPIView):
 
     def get_queryset(self):
         return visible_versions(self.request.user)
+
+
+@method_decorator(cache_control(private=True, no_store=True), name='dispatch')
+class VersionDownloadView(RetrieveAPIView):
+    permission_classes = [DeliverableAccess]
+    serializer_class = DeliveryVersionSerializer
+    http_method_names = ['get', 'head', 'options']
+
+    def get_queryset(self):
+        return visible_versions(self.request.user)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            version = self.get_object()
+            pdf = version.pdf.open('rb')
+        except (Http404, OSError, ValueError):
+            raise Http404('Archivo no disponible.') from None
+        response = FileResponse(
+            pdf, as_attachment=True, content_type='application/pdf',
+            filename=f'version-{version.pk}.pdf',
+        )
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response

@@ -1,3 +1,4 @@
+from django.urls import reverse
 from rest_framework import serializers
 
 from deliveries.models import Deliverable, DeliveryVersion
@@ -39,15 +40,21 @@ class DeliveryVersionSerializer(serializers.ModelSerializer):
         read_only=True, pk_field=serializers.UUIDField(format='hex_verbose'),
     )
     author_name = serializers.SerializerMethodField()
+    download_url = serializers.SerializerMethodField()
     pdf = serializers.FileField(write_only=True, allow_empty_file=False, validators=[validate_pdf])
 
     class Meta:
         model = DeliveryVersion
-        fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status', 'pdf']
-        read_only_fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status']
+        fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
+                  'download_url', 'pdf']
+        read_only_fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
+                            'download_url']
 
     def get_author_name(self, version):
         return version.author.first_name or version.author.username
+
+    def get_download_url(self, version):
+        return reverse('version-download', kwargs={'pk': version.pk})
 
     def validate(self, attrs):
         errors = {
