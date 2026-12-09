@@ -1,4 +1,8 @@
 import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+PRIVATE_FILES_ROOT = BASE_DIR / 'private_files'
 
 SECRET_KEY = os.environ['DJANGO_SECRET_KEY']
 DEBUG = True  # Solo desarrollo; producción se prepara en la sección 10.
