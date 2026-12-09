@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import PureWindowsPath
 from uuid import uuid4
@@ -7,6 +8,9 @@ from django.core.exceptions import SuspiciousFileOperation
 from django.core.files.storage import FileSystemStorage
 from django.core.files.utils import validate_file_name
 from django.utils.deconstruct import deconstructible
+
+
+logger = logging.getLogger(__name__)
 
 
 @deconstructible
@@ -47,3 +51,27 @@ class PrivateFileStorage(FileSystemStorage):
 
     def url(self, name):
         raise NotImplementedError('Private files have no public URL.')
+
+    def _save(self, name, content):
+        # Claim a unique file exclusively, so a partial write can only remove
+        # the file owned by this attempt, even when another writer collides.
+        os.makedirs(self.location, exist_ok=True)
+        while True:
+            path = self.path(name)
+            try:
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                name = self.get_available_name(name)
+                continue
+            break
+        try:
+            with os.fdopen(descriptor, 'wb') as destination:
+                for chunk in content.chunks():
+                    destination.write(chunk)
+        except BaseException:
+            try:
+                self.delete(name)
+            except OSError:
+                logger.error('No se pudo limpiar una escritura privada incompleta.')
+            raise
+        return name
