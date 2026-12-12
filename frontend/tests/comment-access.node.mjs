@@ -98,6 +98,7 @@ const api = await namespace('features/deliveries/api.ts');
 const { CommentsPanel } = await namespace('features/deliveries/CommentsPanel.tsx');
 const { DeliverableArea } = await namespace('features/deliveries/DeliverableArea.tsx');
 const { VersionHistory } = await namespace('features/deliveries/VersionHistory.tsx');
+const { Dashboard } = await namespace('features/dashboard/Dashboard.tsx');
 const project = '8acf59ea-0b78-4ea2-a1dd-e382b90736c1';
 const deliverable = params.id;
 const row = {
@@ -340,3 +341,83 @@ test('consulta de un POST incierto también se aborta al cambiar de selección',
   pending.resolve(response(page([saved]))); await attempt;
   assert.equal(h.lateWrites, 0);
 });
+
+const dashboardData = (rows = []) => ({
+  projects_count: 7, deliverables_count: 9,
+  versions_by_status: { borrador: 3, en_revision: 2, cambios_solicitados: 1, aprobada: 4 },
+  activity: page(rows),
+});
+const activity = kind => ({
+  kind, id: version.id, version: version.id, deliverable,
+  actor: user.id, actor_name: 'Actor fixture', created_at: version.created_at,
+});
+
+test('dashboard usa API existente, page, UUID y claves kind+id con estados de carga y vacío', async () => {
+  setup();
+  search = new URLSearchParams('page=2');
+  const parent = harness(Dashboard, {}), node = parent.render();
+  const data = dashboardData([activity('version'), activity('comment')]);
+  handler = async () => response(data);
+  const content = harness(node.type, node.props);
+  assert.match(text(content.render()), /Cargando resumen/);
+  await tick(); content.render();
+  assert.equal(calls.at(-1).url, 'http://localhost:5174/api/dashboard/?page=2');
+  assert.equal(calls.at(-1).options.cache, 'no-store');
+  assert.equal(calls.at(-1).options.credentials, 'same-origin');
+  const entries = nodes(content.tree).filter(n => n.type === 'li');
+  assert.equal(entries.length, 2);
+  assert.notEqual(entries[0].key, entries[1].key);
+  const links = nodes(content.tree).filter(n => n.type === 'Link').map(n => n.props.to);
+  assert.ok(links.includes(`/deliverables/${deliverable}?version=${version.id}`));
+  assert.ok(links.includes(`/deliverables/${deliverable}`));
+  content.unmount();
+  handler = async () => response(dashboardData());
+  const empty = harness(node.type, node.props);
+  empty.render(); await tick();
+  assert.match(text(empty.render()), /No hay actividad visible/);
+  empty.unmount(); parent.unmount(); search = new URLSearchParams();
+});
+
+test('dashboard error permite reintentar y volver a la primera página', async () => {
+  setup(); search = new URLSearchParams('page=2');
+  handler = async () => response({ detail: 'No disponible' }, 403);
+  const parent = harness(Dashboard, {}), node = parent.render();
+  const content = harness(node.type, node.props);
+  content.render(); await tick(); content.render();
+  const error = nodes(content.tree).find(n => n.props.error?.status === 403);
+  assert.ok(error);
+  assert.ok(nodes(content.tree).some(n => n.props.to === '/dashboard?page=1'));
+  handler = async () => response(dashboardData());
+  error.props.retry(); content.render(); await tick();
+  assert.match(text(content.render()), /No hay actividad visible/);
+  content.unmount(); parent.unmount(); search = new URLSearchParams();
+});
+
+for (const outcome of ['éxito', 'error']) {
+  test(`dashboard cambia cuenta/página, elimina datos y descarta ${outcome} tardío`, async () => {
+    setup(); const originalUser = user, pending = deferred();
+    const parent = harness(Dashboard, {}), old = parent.render();
+    handler = async () => response(dashboardData([activity('comment')]));
+    const previous = harness(old.type, old.props);
+    previous.render(); await tick();
+    assert.match(text(previous.render()), /Actor fixture/);
+    // Start a refresh before switching accounts; ignore abort in the fetch fixture.
+    handler = async () => pending.promise;
+    const stale = harness(old.type, old.props); stale.render();
+    const signal = calls.at(-1).options.signal;
+    user = { ...user, id: 'cuenta-cliente-fixture', role: 'cliente' };
+    const fresh = parent.render(); assert.notEqual(old.key, fresh.key);
+    previous.unmount(); stale.unmount(); assert.equal(signal.aborted, true);
+    const currentAccount = harness(fresh.type, fresh.props);
+    handler = async () => response({ ...dashboardData(), projects_count: 0, deliverables_count: 0 });
+    assert.doesNotMatch(text(currentAccount.render()), /Actor fixture/);
+    await tick(); assert.doesNotMatch(text(currentAccount.render()), /Actor fixture|Borrador/);
+    if (outcome === 'éxito') pending.resolve(response(dashboardData([activity('version')])));
+    else pending.reject(new TypeError('Error anterior'));
+    await tick(); assert.equal(stale.lateWrites, 0);
+    assert.doesNotMatch(text(currentAccount.render()), /Actor fixture|Error anterior/);
+    search = new URLSearchParams('page=2'); assert.notEqual(parent.render().key, fresh.key);
+    user = null; assert.equal(parent.render(), null);
+    user = originalUser; search = new URLSearchParams(); currentAccount.unmount(); parent.unmount();
+  });
+}

@@ -4,6 +4,7 @@ import { Layout } from './components/Layout';
 import { AdminPages } from './features/projects/AdminPages';
 import { ProjectArea } from './features/projects/ProjectArea';
 import { DeliverableArea } from './features/deliveries/DeliverableArea';
+import { Dashboard } from './features/dashboard/Dashboard';
 import { ApiError } from './lib/http';
 import { SessionProvider, useSession } from './session/SessionProvider';
 
@@ -95,7 +96,7 @@ function Home() {
     }
   }
 
-  return <Layout actions={<><Link to="/projects">Proyectos</Link>
+  return <Layout actions={<><Link to="/dashboard">Resumen</Link><Link to="/projects">Proyectos</Link>
     {session.user.role === 'administrador' && <><Link to="/clients">Clientes</Link><Link to="/users">Cuentas</Link></>}
     <button onClick={logout} disabled={busy}>
     {busy ? 'Saliendo…' : 'Cerrar sesión'}
@@ -122,7 +123,8 @@ function SessionRoutes() {
   return <Routes>
     <Route path="/login" element={<Login />} />
     <Route path="/" element={<Home />}>
-      <Route index element={<Navigate to="/projects" replace />} />
+      <Route index element={<Navigate to="/dashboard" replace />} />
+      <Route path="dashboard" element={<Dashboard />} />
       <Route path="projects" element={<ProjectArea />} />
       <Route path="projects/:id" element={<ProjectArea />} />
       <Route path="deliverables/:id" element={<DeliverableArea />} />

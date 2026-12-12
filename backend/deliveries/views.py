@@ -1,16 +1,13 @@
 from django.http import FileResponse, Http404
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_control, never_cache
-from django.db.models import Exists, OuterRef
 from rest_framework.generics import ListCreateAPIView, RetrieveAPIView, get_object_or_404
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from accounts.models import User
-from deliveries.models import Comment, Deliverable, DeliveryVersion
 from deliveries.permissions import CommentAccess, CommentSessionAuthentication, DeliverableAccess
-from deliveries.queries import visible_versions
+from deliveries.queries import visible_comments, visible_deliverables, visible_versions
 from deliveries.serializers import CommentSerializer, DeliverableSerializer, DeliveryVersionSerializer
 from deliveries.services import create_comment, create_version, ensure_commentable
 from projects.permissions import visible_projects
@@ -18,17 +15,6 @@ from projects.permissions import visible_projects
 
 class DeliverablePagination(PageNumberPagination):
     page_size = 20
-
-
-def visible_deliverables(user):
-    queryset = Deliverable.objects.filter(project__in=visible_projects(user))
-    if user.role == User.Role.CLIENT:
-        queryset = queryset.filter(Exists(
-            DeliveryVersion.objects.filter(deliverable_id=OuterRef('pk')).exclude(
-                status=DeliveryVersion.Status.DRAFT,
-            ),
-        ))
-    return queryset.order_by('created_at', 'id')
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -45,9 +31,7 @@ class VersionCommentsView(ListCreateAPIView):
         )
 
     def get_queryset(self):
-        comments = Comment.objects.filter(version=self.get_version())
-        if self.request.user.role == User.Role.CLIENT:
-            comments = comments.filter(is_internal=False)
+        comments = visible_comments(self.request.user).filter(version=self.get_version())
         return comments.select_related('author').order_by('created_at', 'id')
 
     def create(self, request, *args, **kwargs):
