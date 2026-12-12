@@ -42,3 +42,16 @@ class DeliveryVersion(models.Model):
             models.UniqueConstraint(fields=['deliverable', 'number'], name='unique_deliverable_version_number'),
             models.CheckConstraint(condition=models.Q(number__gt=0), name='version_number_positive'),
         ]
+
+
+class Comment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    version = models.ForeignKey(DeliveryVersion, on_delete=models.PROTECT)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    text = models.TextField(max_length=2000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Required creation-time snapshot, supplied by the server's write flow.
+    is_internal = models.BooleanField(editable=False)
+
+    class Meta:
+        ordering = ['created_at', 'id']
