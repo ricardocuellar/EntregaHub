@@ -3,19 +3,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../../session/SessionProvider';
 import { CommentsPanel } from './CommentsPanel';
 import { downloadHref, getVersion, getVersions } from './api';
-import { Count, LoadError, Pagination, useLoad } from './historyUi';
+import { Count, HistoryMessage, HistoryMeta, LoadError, Pagination, useLoad, VersionStatus } from './historyUi';
 import type { DeliveryVersion } from './types';
-
-const statusNames: Record<DeliveryVersion['status'], string> = {
-  borrador: 'Borrador', en_revision: 'En revisión', cambios_solicitados: 'Cambios solicitados', aprobada: 'Aprobada',
-};
 
 function VersionMetadata({ version }: { version: DeliveryVersion }) {
   const download = downloadHref(version);
   return <>
-    <p><span className="tag">{statusNames[version.status]}</span></p>
-    <p>Autor: {version.author_name}</p>
-    <p><time dateTime={version.created_at}>{new Date(version.created_at).toLocaleString('es-MX')}</time></p>
+    <p><VersionStatus status={version.status} /></p>
+    <HistoryMeta author={version.author_name} date={version.created_at} />
     {download ? <a className="button secondary" href={download}>Descargar PDF</a>
       : <p role="alert">Enlace de descarga no disponible.</p>}
   </>;
@@ -25,11 +20,11 @@ function SelectedVersion({ deliverable, id }: { deliverable: string; id: string 
   const { user } = useSession();
   const load = useCallback((signal: AbortSignal) => getVersion(deliverable, id, signal), [deliverable, id]);
   const { state, retry } = useLoad(load);
-  return <section className="card" aria-label="Versión seleccionada">
-    {state.status === 'loading' && <p role="status">Cargando versión seleccionada…</p>}
+  return <section className="card history-card selected-version" aria-label="Versión seleccionada">
+    {state.status === 'loading' && <HistoryMessage>Cargando versión seleccionada…</HistoryMessage>}
     {state.status === 'error' && <LoadError error={state.error} retry={retry} />}
     {state.status === 'ready' && <>
-      <h4>Versión {state.data.number} seleccionada</h4>
+      <h4>V{state.data.number} seleccionada</h4>
       <VersionMetadata version={state.data} />
       {user && <CommentsPanel key={`${user.id}:${state.data.id}`} version={state.data} role={user.role} />}
     </>}
@@ -51,22 +46,22 @@ export function VersionHistory({ deliverable, page, refresh, href }: {
   };
   const load = useCallback((signal: AbortSignal) => getVersions(deliverable, page, signal), [deliverable, page, refresh]);
   const { state, retry } = useLoad(load);
-  return <section className="project-area" aria-labelledby="versions-heading">
+  return <section className="project-area history-area" aria-labelledby="versions-heading">
     <h3 id="versions-heading">Historial de versiones</h3>
     {selected && <>
       <SelectedVersion key={selected} deliverable={deliverable} id={selected} />
       <Link to={versionHref(null)}>Cerrar selección</Link>
     </>}
-    {state.status === 'loading' && <p role="status">Cargando versiones…</p>}
+    {state.status === 'loading' && <HistoryMessage>Cargando versiones…</HistoryMessage>}
     {state.status === 'error' && <><LoadError error={state.error} retry={retry} />
       {page > 1 && <Link to={versionHref(selected, 1)}>Ir a la primera página de versiones</Link>}</>}
     {state.status === 'ready' && <>
-      {state.data.results.length === 0 ? <p role="status">No hay versiones visibles para tu cuenta.</p> : <>
+      {state.data.results.length === 0 ? <HistoryMessage>No hay versiones visibles para tu cuenta.</HistoryMessage> : <>
         <Count label="Versiones" page={page} count={state.data.count} length={state.data.results.length} />
-        <ul className="project-list">{state.data.results.map(version => {
-          return <li key={version.id} className="card project-card">
+        <ul className="history-list">{state.data.results.map(version => {
+          return <li key={version.id} className="card history-card" data-selected={selected === version.id || undefined}>
             <h4><Link to={versionHref(version.id)} aria-current={selected === version.id ? 'true' : undefined}>
-              Versión {version.number}</Link></h4>
+              V{version.number}</Link></h4>
             <VersionMetadata version={version} />
           </li>;
         })}</ul>

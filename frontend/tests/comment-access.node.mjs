@@ -99,6 +99,7 @@ const { CommentsPanel } = await namespace('features/deliveries/CommentsPanel.tsx
 const { DeliverableArea } = await namespace('features/deliveries/DeliverableArea.tsx');
 const { VersionHistory } = await namespace('features/deliveries/VersionHistory.tsx');
 const { Dashboard } = await namespace('features/dashboard/Dashboard.tsx');
+const { Pagination } = await namespace('features/deliveries/historyUi.tsx');
 const project = '8acf59ea-0b78-4ea2-a1dd-e382b90736c1';
 const deliverable = params.id;
 const row = {
@@ -246,8 +247,12 @@ test('listado mantiene texto previo y paginación visible según respuesta autor
   const list = harness(node.type, node.props);
   list.render(); await tick();
   assert.match(text(list.render()), /Anterior visible/);
-  assert.equal(button(list, 'Anterior').props.disabled, true);
-  assert.equal(button(list, 'Siguiente').props.disabled, false);
+  const paginationNode = nodes(list.tree).find(n => n.type === Pagination);
+  const pagination = harness(Pagination, paginationNode.props);
+  assert.equal(button(pagination, 'Anterior').props.disabled, true);
+  assert.equal(button(pagination, 'Siguiente').props.disabled, false);
+  button(pagination, 'Siguiente').props.onClick();
+  assert.equal(listNode(parent).props.page, 2);
   assert.doesNotMatch(text(list.tree), /Interno/);
   list.unmount(); parent.unmount();
 });

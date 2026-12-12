@@ -100,11 +100,9 @@ function Home() {
     {session.user.role === 'administrador' && <><Link to="/clients">Clientes</Link><Link to="/users">Cuentas</Link></>}
     <button onClick={logout} disabled={busy}>
     {busy ? 'Saliendo…' : 'Cerrar sesión'}
-  </button></>}><h1>Hola, {session.user.name}</h1><section className="card">
-    <span className="tag">Sesión activa</span>
-    <p>Has iniciado sesión correctamente.</p>
-    <p><strong>Usuario:</strong> {session.user.username}</p>
-    <p><strong>Rol:</strong> {session.user.role}</p>
+  </button></>}><section className="session-summary" aria-label="Sesión activa">
+    <h1>Hola, {session.user.name}</h1>
+    <p className="muted">{session.user.username} · {session.user.role}</p>
     {error && <p role="alert">{error}</p>}
   </section><Outlet /></Layout>;
 }

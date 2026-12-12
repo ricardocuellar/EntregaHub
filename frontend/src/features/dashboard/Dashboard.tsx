@@ -1,30 +1,46 @@
 import { useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../../session/SessionProvider';
-import { Count, LoadError, Pagination, useLoad } from '../deliveries/historyUi';
+import { Count, HistoryMessage, HistoryMeta, LoadError, Pagination, statusNames, useLoad, VersionStatus } from '../deliveries/historyUi';
+import { getDeliverable, getVersion } from '../deliveries/api';
 import { positivePage } from '../deliveries/DeliverableArea';
 import { getDashboard } from './api';
-import type { DashboardData } from './types';
+import type { Activity } from './types';
 
-const statusNames: Record<keyof DashboardData['versions_by_status'], string> = {
-  borrador: 'Borrador', en_revision: 'En revisión', cambios_solicitados: 'Cambios solicitados', aprobada: 'Aprobada',
-};
 const href = (page: number) => `/dashboard?page=${page}`;
+
+function ActivityVersion({ item }: { item: Activity }) {
+  const load = useCallback(async (signal: AbortSignal) => {
+    const [deliverable, version] = await Promise.all([
+      getDeliverable(item.deliverable, signal), getVersion(item.deliverable, item.version, signal),
+    ]);
+    return { deliverable, version };
+  }, [item.deliverable, item.version]);
+  const { state, retry } = useLoad(load);
+  return <>
+    {state.status === 'loading' && <HistoryMessage>Cargando contexto de versión…</HistoryMessage>}
+    {state.status === 'error' && <LoadError error={state.error} retry={retry} />}
+    {state.status === 'ready' && <div className="history-heading">
+      <h4>{state.data.deliverable.title} · V{state.data.version.number}</h4>
+      <VersionStatus status={state.data.version.status} />
+    </div>}
+  </>;
+}
 
 function DashboardContent({ page, role }: { page: number; role: string }) {
   const load = useCallback((signal: AbortSignal) => getDashboard(page, signal), [page]);
   const { state, retry } = useLoad(load);
-  return <section className="project-area" aria-labelledby="dashboard-heading">
+  return <section className="project-area history-area" aria-labelledby="dashboard-heading">
     <h2 id="dashboard-heading">Resumen</h2>
-    {state.status === 'loading' && <p role="status">Cargando resumen…</p>}
+    {state.status === 'loading' && <HistoryMessage>Cargando resumen…</HistoryMessage>}
     {state.status === 'error' && <><LoadError error={state.error} retry={retry} />
       {page > 1 && <Link to={href(1)}>Ir a la primera página de actividad</Link>}</>}
     {state.status === 'ready' && <>
-      <div className="project-list">
-        <article className="card"><h3>Proyectos</h3><p>{state.data.projects_count}</p>
+      <div className="dashboard-summary">
+        <article className="card"><h3>Proyectos</h3><p className="summary-count">{state.data.projects_count}</p>
           <Link to="/projects">Ver proyectos</Link></article>
-        <article className="card"><h3>Entregables</h3><p>{state.data.deliverables_count}</p></article>
-        <article className="card"><h3>Versiones por estado</h3><dl>
+        <article className="card"><h3>Entregables</h3><p className="summary-count">{state.data.deliverables_count}</p></article>
+        <article className="card"><h3>Versiones por estado</h3><dl className="status-counts">
           {Object.entries(statusNames).filter(([status]) => role !== 'cliente' || status !== 'borrador')
             .map(([status, name]) => <div key={status}><dt>{name}</dt>
               <dd>{state.data.versions_by_status[status as keyof typeof statusNames]}</dd></div>)}
@@ -32,14 +48,15 @@ function DashboardContent({ page, role }: { page: number; role: string }) {
       </div>
       <h3>Actividad reciente</h3>
       {state.data.activity.results.length === 0
-        ? <p role="status">No hay actividad visible para tu cuenta.</p>
+        ? <HistoryMessage>No hay actividad visible para tu cuenta.</HistoryMessage>
         : <><Count label="Actividad" page={page} count={state.data.activity.count} length={state.data.activity.results.length} />
-          <ul className="project-list">{state.data.activity.results.map(item => <li
-            className="card project-card" key={`${item.kind}:${item.id}`}>
+          <ul className="history-list">{state.data.activity.results.map(item => <li
+            className="card history-card" key={`${item.kind}:${item.id}`}>
+            <ActivityVersion item={item} />
             <p>{item.actor_name} {item.kind === 'version' ? 'creó una versión' : 'publicó un comentario'}.</p>
-            <p><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('es-MX')}</time></p>
-            <Link to={`/deliverables/${item.deliverable}?version=${item.version}`}>Ver versión</Link>
-            {' · '}<Link to={`/deliverables/${item.deliverable}`}>Ver entregable</Link>
+            <HistoryMeta author={item.actor_name} date={item.created_at} />
+            <div className="row history-actions"><Link to={`/deliverables/${item.deliverable}?version=${item.version}`}>Ver versión</Link>
+              <Link to={`/deliverables/${item.deliverable}`}>Ver entregable</Link></div>
           </li>)}</ul></>}
       <Pagination data={state.data.activity} page={page} href={href} label="Paginación de actividad" />
     </>}

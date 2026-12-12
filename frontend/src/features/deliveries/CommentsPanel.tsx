@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, apiErrorMessage, fieldErrors } from '../../lib/http';
-import { createComment, DELIVERIES_PAGE_SIZE, getCommentHistory, getComments, uncertainPost } from './api';
-import { Count, LoadError, useLoad } from './historyUi';
+import { createComment, getCommentHistory, getComments, uncertainPost } from './api';
+import { Count, HistoryMessage, HistoryMeta, LoadError, Pagination, useLoad } from './historyUi';
 import type { DeliveryVersion } from './types';
 
 function CommentList({ version, page, onPage }: {
@@ -10,26 +10,19 @@ function CommentList({ version, page, onPage }: {
   const load = useCallback((signal: AbortSignal) => getComments(version, page, signal), [version, page]);
   const { state, retry } = useLoad(load);
   return <>
-    {state.status === 'loading' && <p role="status">Cargando comentarios…</p>}
+    {state.status === 'loading' && <HistoryMessage>Cargando comentarios…</HistoryMessage>}
     {state.status === 'error' && <><LoadError error={state.error} retry={retry} />
       {page > 1 && <button type="button" onClick={() => onPage(1)}>Primera página de comentarios</button>}</>}
     {state.status === 'ready' && <>
-      {state.data.results.length === 0 ? <p role="status">No hay comentarios visibles.</p> : <>
+      {state.data.results.length === 0 ? <HistoryMessage>No hay comentarios visibles.</HistoryMessage> : <>
         <Count label="Comentarios" page={page} count={state.data.count} length={state.data.results.length} />
-        <ul className="project-list">{state.data.results.map(comment => <li className="card" key={comment.id}>
-          <p><strong>{comment.author_name}</strong> — <time dateTime={comment.created_at}>
-            {new Date(comment.created_at).toLocaleString('es-MX')}</time></p>
+        <ul className="history-list comment-list">{state.data.results.map(comment => <li className="card history-card" key={comment.id}>
+          <HistoryMeta author={comment.author_name} date={comment.created_at} />
           {comment.is_internal && <p><span className="tag">Interno · solo equipo</span></p>}
           <p className="project-description">{comment.text}</p>
         </li>)}</ul>
       </>}
-      <nav className="pagination" aria-label="Paginación de comentarios">
-        <button type="button" className="secondary" disabled={!state.data.previous}
-          onClick={() => onPage(page - 1)}>Anterior</button>
-        <span>Página {page} de {Math.max(1, Math.ceil(state.data.count / DELIVERIES_PAGE_SIZE))}</span>
-        <button type="button" className="secondary" disabled={!state.data.next}
-          onClick={() => onPage(page + 1)}>Siguiente</button>
-      </nav>
+      <Pagination data={state.data} page={page} onPage={onPage} label="Paginación de comentarios" />
     </>}
   </>;
 }
@@ -130,8 +123,8 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
     }
   }
 
-  return <section className="project-area" aria-label="Comentarios de la versión">
-    <h5>Comentarios</h5>
+  return <section className="project-area history-area comments-panel" aria-label="Comentarios de la versión">
+    <h5>Comentarios · V{version.number}</h5>
     <CommentList key={`${page}:${refresh}`} version={version.id} page={page} onPage={setPage} />
     {team && version.status === 'borrador' && <p>Los comentarios del borrador son internos y seguirán ocultos al cliente al enviar a revisión.</p>}
     {!canComment && <p role="status">Esta versión no admite nuevos comentarios o ya no tienes acceso.</p>}

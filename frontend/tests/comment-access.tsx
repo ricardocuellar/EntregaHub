@@ -204,11 +204,11 @@ async function run() {
     await until(() => has('Cargando versión seleccionada'));
     const old = requests.find(r => r.url.pathname === `/api/versions/${version.id}/`)!;
     await act(async () => selectVersion(nextVersion.id));
-    await until(() => has('Versión 2 seleccionada'));
+    await until(() => has('V2 seleccionada'));
     assert(old.options.signal?.aborted, 'No se abortó el detalle anterior');
     await act(async () => late.resolve(response({ ...version, author_name: 'DETALLE ANTIGUO' })));
     await flush();
-    assert(!has('DETALLE ANTIGUO') && has('Versión 2 seleccionada'), 'Se mostró el detalle tardío anterior');
+    assert(!has('DETALLE ANTIGUO') && has('V2 seleccionada'), 'Se mostró el detalle tardío anterior');
   });
   results.textContent += '\nTodas las comprobaciones pasaron.';
   document.documentElement.dataset.result = 'passed';
