@@ -63,7 +63,7 @@ export function Pagination({ data, page, href, onPage, label }: PaginationProps)
       ? <Link className="button secondary" to={href(Math.max(1, page - 1))} rel="prev">Anterior</Link>
       : <button type="button" className="secondary" disabled={!data.previous}
         onClick={() => onPage?.(Math.max(1, page - 1))}>Anterior</button>}
-    <span>Página {page} de {Math.max(1, Math.ceil(data.count / DELIVERIES_PAGE_SIZE))}</span>
+    <span role="status">Página {page} de {Math.max(1, Math.ceil(data.count / DELIVERIES_PAGE_SIZE))}</span>
     {data.next && href
       ? <Link className="button secondary" to={href(page + 1)} rel="next">Siguiente</Link>
       : <button type="button" className="secondary" disabled={!data.next}

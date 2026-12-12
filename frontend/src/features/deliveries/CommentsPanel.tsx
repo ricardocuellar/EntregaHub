@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ApiError, apiErrorMessage, fieldErrors } from '../../lib/http';
 import { createComment, getCommentHistory, getComments, uncertainPost } from './api';
 import { Count, HistoryMessage, HistoryMeta, LoadError, Pagination, useLoad } from './historyUi';
@@ -9,7 +9,7 @@ function CommentList({ version, page, onPage }: {
 }) {
   const load = useCallback((signal: AbortSignal) => getComments(version, page, signal), [version, page]);
   const { state, retry } = useLoad(load);
-  return <>
+  return <div aria-busy={state.status === 'loading'}>
     {state.status === 'loading' && <HistoryMessage>Cargando comentarios…</HistoryMessage>}
     {state.status === 'error' && <><LoadError error={state.error} retry={retry} />
       {page > 1 && <button type="button" onClick={() => onPage(1)}>Primera página de comentarios</button>}</>}
@@ -24,7 +24,7 @@ function CommentList({ version, page, onPage }: {
       </>}
       <Pagination data={state.data} page={page} onPage={onPage} label="Paginación de comentarios" />
     </>}
-  </>;
+  </div>;
 }
 
 export function CommentsPanel({ version, role }: { version: DeliveryVersion; role: string }) {
@@ -40,10 +40,26 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
   const [closed, setClosed] = useState(false);
   const sending = useRef(false);
   const mutation = useRef<AbortController | null>(null);
+  const panel = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const textId = useId();
   useEffect(() => () => mutation.current?.abort(), []);
   const team = role === 'administrador' || role === 'colaborador';
   const canComment = !closed && (version.status === 'en_revision' || version.status === 'cambios_solicitados'
     || (team && version.status === 'borrador'));
+
+  useEffect(() => {
+    if (busy || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    // A disabled fieldset may send focus to the document. Do not take it
+    // back if the user has moved outside this panel while waiting.
+    if (document.activeElement === document.body || panel.current?.contains(document.activeElement)) {
+      (uncertain ? checkButton.current : canComment ? textarea.current : heading.current)?.focus();
+    }
+  }, [busy, uncertain, canComment]);
 
   function reload() {
     setPage(1);
@@ -67,8 +83,10 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
   async function checkAgain() {
     if (sending.current) return;
     sending.current = true;
+    restoreFocus.current = !!panel.current?.contains(document.activeElement);
     setBusy(true);
     setError('');
+    setNotice('');
     const controller = new AbortController();
     mutation.current = controller;
     try {
@@ -88,9 +106,11 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
     const trimmed = text.trim();
     if (!trimmed || Array.from(trimmed).length > 2000) {
       setFields({ text: ['Escribe entre 1 y 2000 caracteres después de quitar espacios externos.'] });
+      textarea.current?.focus();
       return;
     }
     sending.current = true;
+    restoreFocus.current = event.currentTarget.contains(document.activeElement);
     setBusy(true);
     const controller = new AbortController();
     mutation.current = controller;
@@ -123,20 +143,24 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
     }
   }
 
-  return <section className="project-area history-area comments-panel" aria-label="Comentarios de la versión">
-    <h5>Comentarios · V{version.number}</h5>
-    <CommentList key={`${page}:${refresh}`} version={version.id} page={page} onPage={setPage} />
+  return <section ref={panel} className="project-area history-area comments-panel" aria-label="Comentarios de la versión">
+    <h5 ref={heading} tabIndex={-1}>Comentarios · V{version.number}</h5>
+    <CommentList key={`${page}:${refresh}`} version={version.id} page={page} onPage={page => {
+      setPage(page);
+      heading.current?.focus();
+    }} />
     {team && version.status === 'borrador' && <p>Los comentarios del borrador son internos y seguirán ocultos al cliente al enviar a revisión.</p>}
     {!canComment && <p role="status">Esta versión no admite nuevos comentarios o ya no tienes acceso.</p>}
     {canComment && <form onSubmit={submit} aria-busy={busy}>
       <fieldset disabled={busy || uncertain || !canComment} className="admin-fields">
-        <label htmlFor="comment-text">Comentario
-          <textarea id="comment-text" name="text" value={text} required rows={4}
+        <label htmlFor={textId}>Comentario
+          <textarea ref={textarea} id={textId} name="text" value={text} required rows={4}
             aria-invalid={!!fields.text?.length || undefined}
-            aria-describedby={fields.text?.length ? 'comment-text-errors' : undefined}
+            aria-describedby={`${textId}-hint${fields.text?.length ? ` ${textId}-errors` : ''}`}
             onChange={event => { setText(event.target.value); setFields({}); }} />
         </label>
-        {!!fields.text?.length && <div id="comment-text-errors" role="alert">
+        <p id={`${textId}-hint`} className="muted">Entre 1 y 2000 caracteres, sin contar espacios externos.</p>
+        {!!fields.text?.length && <div id={`${textId}-errors`} role="alert">
           {fields.text.map((message, index) => <p key={index}>{message}</p>)}
         </div>}
         <button type="submit">{busy ? 'Esperando respuesta…' : 'Publicar comentario'}</button>
@@ -144,12 +168,14 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
     </form>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {uncertain && <div>
-      <p>El comentario podría haberse guardado. La consulta no confirma que la solicitud haya terminado.
+    {uncertain && <div className="comment-uncertain" aria-busy={busy}>
+      <p>Resultado incierto: el comentario podría haberse guardado. La consulta no confirma que la solicitud haya terminado.
         Repetir la publicación puede duplicarlo; los comentarios no tienen garantía de idempotencia.</p>
-      <button type="button" disabled={busy} onClick={() => void checkAgain()}>Volver a consultar comentarios</button>
+      <button ref={checkButton} type="button" disabled={busy} onClick={() => void checkAgain()}>Volver a consultar comentarios</button>
       {checked && <button type="button" className="secondary" disabled={busy} onClick={() => {
+        restoreFocus.current = true;
         setUncertain(false);
+        setError('');
         setNotice('Publicación manual habilitada. Revisa los comentarios para evitar duplicados.');
       }}>Habilitar publicación manual</button>}
     </div>}

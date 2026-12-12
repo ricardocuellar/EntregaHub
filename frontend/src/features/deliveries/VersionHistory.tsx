@@ -20,7 +20,8 @@ function SelectedVersion({ deliverable, id }: { deliverable: string; id: string 
   const { user } = useSession();
   const load = useCallback((signal: AbortSignal) => getVersion(deliverable, id, signal), [deliverable, id]);
   const { state, retry } = useLoad(load);
-  return <section className="card history-card selected-version" aria-label="Versión seleccionada">
+  return <section className="card history-card selected-version" aria-label="Versión seleccionada"
+    aria-busy={state.status === 'loading'}>
     {state.status === 'loading' && <HistoryMessage>Cargando versión seleccionada…</HistoryMessage>}
     {state.status === 'error' && <LoadError error={state.error} retry={retry} />}
     {state.status === 'ready' && <>
@@ -46,7 +47,8 @@ export function VersionHistory({ deliverable, page, refresh, href }: {
   };
   const load = useCallback((signal: AbortSignal) => getVersions(deliverable, page, signal), [deliverable, page, refresh]);
   const { state, retry } = useLoad(load);
-  return <section className="project-area history-area" aria-labelledby="versions-heading">
+  return <section className="project-area history-area" aria-labelledby="versions-heading"
+    aria-busy={state.status === 'loading'}>
     <h3 id="versions-heading">Historial de versiones</h3>
     {selected && <>
       <SelectedVersion key={selected} deliverable={deliverable} id={selected} />

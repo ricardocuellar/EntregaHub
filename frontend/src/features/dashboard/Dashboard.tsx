@@ -17,20 +17,21 @@ function ActivityVersion({ item }: { item: Activity }) {
     return { deliverable, version };
   }, [item.deliverable, item.version]);
   const { state, retry } = useLoad(load);
-  return <>
+  return <div aria-busy={state.status === 'loading'}>
     {state.status === 'loading' && <HistoryMessage>Cargando contexto de versión…</HistoryMessage>}
     {state.status === 'error' && <LoadError error={state.error} retry={retry} />}
     {state.status === 'ready' && <div className="history-heading">
       <h4>{state.data.deliverable.title} · V{state.data.version.number}</h4>
       <VersionStatus status={state.data.version.status} />
     </div>}
-  </>;
+  </div>;
 }
 
 function DashboardContent({ page, role }: { page: number; role: string }) {
   const load = useCallback((signal: AbortSignal) => getDashboard(page, signal), [page]);
   const { state, retry } = useLoad(load);
-  return <section className="project-area history-area" aria-labelledby="dashboard-heading">
+  return <section className="project-area history-area" aria-labelledby="dashboard-heading"
+    aria-busy={state.status === 'loading'}>
     <h2 id="dashboard-heading">Resumen</h2>
     {state.status === 'loading' && <HistoryMessage>Cargando resumen…</HistoryMessage>}
     {state.status === 'error' && <><LoadError error={state.error} retry={retry} />
