@@ -8,10 +8,11 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from accounts.models import User
-from deliveries.models import Deliverable, DeliveryVersion
-from deliveries.permissions import DeliverableAccess
-from deliveries.serializers import DeliverableSerializer, DeliveryVersionSerializer
-from deliveries.services import create_version
+from deliveries.models import Comment, Deliverable, DeliveryVersion
+from deliveries.permissions import CommentAccess, CommentSessionAuthentication, DeliverableAccess
+from deliveries.queries import visible_versions
+from deliveries.serializers import CommentSerializer, DeliverableSerializer, DeliveryVersionSerializer
+from deliveries.services import create_comment, create_version, ensure_commentable
 from projects.permissions import visible_projects
 
 
@@ -30,11 +31,32 @@ def visible_deliverables(user):
     return queryset.order_by('created_at', 'id')
 
 
-def visible_versions(user):
-    queryset = DeliveryVersion.objects.filter(deliverable__project__in=visible_projects(user))
-    if user.role == User.Role.CLIENT:
-        queryset = queryset.exclude(status=DeliveryVersion.Status.DRAFT)
-    return queryset.select_related('author').order_by('number', 'id')
+@method_decorator(never_cache, name='dispatch')
+class VersionCommentsView(ListCreateAPIView):
+    authentication_classes = [CommentSessionAuthentication]
+    permission_classes = [CommentAccess]
+    serializer_class = CommentSerializer
+    pagination_class = DeliverablePagination
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    def get_version(self):
+        return get_object_or_404(
+            visible_versions(self.request.user).select_related('deliverable'), pk=self.kwargs['pk'],
+        )
+
+    def get_queryset(self):
+        comments = Comment.objects.filter(version=self.get_version())
+        if self.request.user.role == User.Role.CLIENT:
+            comments = comments.filter(is_internal=False)
+        return comments.select_related('author').order_by('created_at', 'id')
+
+    def create(self, request, *args, **kwargs):
+        version = self.get_version()
+        # Resolve hidden/closed objects before parsing even malformed JSON.
+        # The service repeats this check after acquiring the write locks.
+        ensure_commentable(version)
+        data = create_comment(version=version, user=request.user, data=request.data)
+        return Response(data, status=201)
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -78,7 +100,7 @@ class DeliverableVersionsView(ListCreateAPIView):
 
     def get_queryset(self):
         deliverable = get_object_or_404(visible_deliverables(self.request.user), pk=self.kwargs['pk'])
-        return visible_versions(self.request.user).filter(deliverable=deliverable)
+        return visible_versions(self.request.user).select_related('author').filter(deliverable=deliverable)
 
     def create(self, request, *args, **kwargs):
         deliverable = get_object_or_404(visible_deliverables(request.user), pk=kwargs['pk'])
@@ -96,7 +118,7 @@ class VersionDetailView(RetrieveAPIView):
     http_method_names = ['get', 'head', 'options']
 
     def get_queryset(self):
-        return visible_versions(self.request.user)
+        return visible_versions(self.request.user).select_related('author')
 
 
 @method_decorator(cache_control(private=True, no_store=True), name='dispatch')
@@ -106,7 +128,7 @@ class VersionDownloadView(RetrieveAPIView):
     http_method_names = ['get', 'head', 'options']
 
     def get_queryset(self):
-        return visible_versions(self.request.user)
+        return visible_versions(self.request.user).select_related('author')
 
     def get(self, request, *args, **kwargs):
         try:

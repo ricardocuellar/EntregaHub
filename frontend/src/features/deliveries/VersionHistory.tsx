@@ -1,5 +1,7 @@
 import { useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useSession } from '../../session/SessionProvider';
+import { CommentsPanel } from './CommentsPanel';
 import { downloadHref, getVersion, getVersions } from './api';
 import { Count, LoadError, Pagination, useLoad } from './historyUi';
 import type { DeliveryVersion } from './types';
@@ -20,6 +22,7 @@ function VersionMetadata({ version }: { version: DeliveryVersion }) {
 }
 
 function SelectedVersion({ deliverable, id }: { deliverable: string; id: string }) {
+  const { user } = useSession();
   const load = useCallback((signal: AbortSignal) => getVersion(deliverable, id, signal), [deliverable, id]);
   const { state, retry } = useLoad(load);
   return <section className="card" aria-label="Versión seleccionada">
@@ -28,6 +31,7 @@ function SelectedVersion({ deliverable, id }: { deliverable: string; id: string 
     {state.status === 'ready' && <>
       <h4>Versión {state.data.number} seleccionada</h4>
       <VersionMetadata version={state.data} />
+      {user && <CommentsPanel key={`${user.id}:${state.data.id}`} version={state.data} role={user.role} />}
     </>}
   </section>;
 }

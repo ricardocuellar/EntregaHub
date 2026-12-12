@@ -6,7 +6,8 @@ from rest_framework.generics import get_object_or_404
 
 from accounts.models import User
 from deliveries.models import Deliverable, DeliveryVersion
-from deliveries.serializers import DeliveryVersionSerializer
+from deliveries.queries import visible_versions
+from deliveries.serializers import CommentSerializer, DeliveryVersionSerializer
 from projects.models import Project
 from projects.permissions import visible_projects
 
@@ -22,6 +23,44 @@ class VersionConflict(APIException):
 class VersionWriteError(APIException):
     status_code = 503
     default_detail = 'No se pudo guardar la versión. Inténtalo de nuevo.'
+
+
+class CommentConflict(APIException):
+    status_code = 409
+    default_detail = 'Esta versión no admite nuevos comentarios.'
+
+
+def ensure_commentable(version):
+    if version.status not in [DeliveryVersion.Status.DRAFT, DeliveryVersion.Status.IN_REVIEW,
+                              DeliveryVersion.Status.CHANGES_REQUESTED]:
+        raise CommentConflict()
+
+
+def create_comment(*, version, user, data):
+    with transaction.atomic():
+        # Match assignment/revocation and version writes: Project -> User ->
+        # Deliverable -> DeliveryVersion. Never lock joined rows implicitly.
+        get_object_or_404(Project.objects.select_for_update(), pk=version.deliverable.project_id)
+        current_user = get_object_or_404(
+            User.objects.select_for_update(), pk=user.pk, is_active=True,
+            role__in=[User.Role.ADMIN, User.Role.COLLABORATOR, User.Role.CLIENT],
+        )
+        deliverable = get_object_or_404(
+            Deliverable.objects.select_for_update(of=('self',)).filter(
+                project__in=visible_projects(current_user),
+            ), pk=version.deliverable_id,
+        )
+        locked = get_object_or_404(
+            visible_versions(current_user).select_for_update(of=('self',)),
+            pk=version.pk, deliverable=deliverable,
+        )
+        ensure_commentable(locked)
+        serializer = CommentSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save(version=locked, author=current_user,
+                        is_internal=locked.status == DeliveryVersion.Status.DRAFT)
+        result = serializer.data
+    return result
 
 
 def create_version(*, deliverable, user, upload):

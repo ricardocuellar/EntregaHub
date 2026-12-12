@@ -1,12 +1,25 @@
 import { api, ApiError } from '../../lib/http';
 import { allPages, send } from '../projects/api';
-import type { Deliverable, DeliverableInput, DeliveryVersion, Page } from './types';
+import type { Comment, Deliverable, DeliverableInput, DeliveryVersion, Page } from './types';
 
 export const DELIVERIES_PAGE_SIZE = 20;
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 const deliverablesPath = (project: string) => `/api/projects/${encodeURIComponent(project)}/deliverables/`;
 const versionsPath = (deliverable: string) => `/api/deliverables/${encodeURIComponent(deliverable)}/versions/`;
+const commentsPath = (version: string) => `/api/versions/${encodeURIComponent(version)}/comments/`;
+
+export function getComments(version: string, page: number, signal?: AbortSignal) {
+  return api<Page<Comment>>(`${commentsPath(version)}?page=${page}`, { signal });
+}
+
+export function createComment(version: string, text: string, signal?: AbortSignal) {
+  return send<Comment>(commentsPath(version), 'POST', { text }, signal);
+}
+
+export function getCommentHistory(version: string, signal?: AbortSignal) {
+  return allPages<Comment>(commentsPath(version), signal);
+}
 
 export function getDeliverables(project: string, page: number, signal?: AbortSignal) {
   return api<Page<Deliverable>>(`${deliverablesPath(project)}?page=${page}`, { signal });

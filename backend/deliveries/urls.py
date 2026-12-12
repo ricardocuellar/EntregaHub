@@ -2,7 +2,7 @@ from django.urls import path
 
 from deliveries.views import (
     DeliverableDetailView, DeliverableVersionsView, ProjectDeliverablesView, VersionDetailView,
-    VersionDownloadView,
+    VersionCommentsView, VersionDownloadView,
 )
 
 
@@ -13,4 +13,5 @@ urlpatterns = [
     path('deliverables/<uuid:pk>/versions/', DeliverableVersionsView.as_view(), name='deliverable-versions'),
     path('versions/<uuid:pk>/', VersionDetailView.as_view(), name='version-detail'),
     path('versions/<uuid:pk>/download/', VersionDownloadView.as_view(), name='version-download'),
+    path('versions/<uuid:pk>/comments/', VersionCommentsView.as_view(), name='version-comments'),
 ]

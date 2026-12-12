@@ -1,7 +1,7 @@
 from django.urls import reverse
 from rest_framework import serializers
 
-from deliveries.models import Deliverable, DeliveryVersion
+from deliveries.models import Comment, Deliverable, DeliveryVersion
 from deliveries.validators import validate_pdf
 
 
@@ -30,6 +30,38 @@ class DeliverableSerializer(serializers.ModelSerializer):
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    version = serializers.PrimaryKeyRelatedField(
+        read_only=True, pk_field=serializers.UUIDField(format='hex_verbose'),
+    )
+    author = serializers.PrimaryKeyRelatedField(
+        read_only=True, pk_field=serializers.UUIDField(format='hex_verbose'),
+    )
+    author_name = serializers.SerializerMethodField()
+    text = serializers.CharField(min_length=1, max_length=2000, trim_whitespace=True)
+
+    class Meta:
+        model = Comment
+        fields = ['id', 'version', 'author', 'author_name', 'text', 'created_at', 'is_internal']
+        read_only_fields = ['id', 'version', 'author', 'author_name', 'created_at', 'is_internal']
+
+    def get_author_name(self, comment):
+        return comment.author.first_name or comment.author.username
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            errors = {
+                field: ['Este campo lo fija el servidor.' if field in self.Meta.read_only_fields
+                        else 'Campo no permitido.']
+                for field in data if field != 'text'
+            }
+            if errors:
+                raise serializers.ValidationError(errors)
+            if 'text' in data and not isinstance(data['text'], str):
+                raise serializers.ValidationError({'text': ['Introduce un texto válido.']})
+        return super().to_internal_value(data)
 
 
 class DeliveryVersionSerializer(serializers.ModelSerializer):

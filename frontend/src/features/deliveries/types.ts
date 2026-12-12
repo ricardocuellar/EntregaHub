@@ -22,3 +22,13 @@ export type DeliveryVersion = {
   status: 'borrador' | 'en_revision' | 'cambios_solicitados' | 'aprobada';
   download_url: string;
 };
+
+export type Comment = {
+  id: string;
+  version: string;
+  author: string;
+  author_name: string;
+  text: string;
+  created_at: string;
+  is_internal: boolean;
+};
