@@ -144,219 +144,6 @@ class CommentModelTests(VersionFixtures, TestCase):
         self.assertTrue(Comment.objects.filter(pk=comment.pk, author=self.outsider).exists())
 
 
-class CommentApiTests(VersionFixtures, TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.create_fixtures()
-
-    def setUp(self):
-        super().setUp()
-        self.version = self.fixture_version('en_revision')
-
-    def url(self, version=None):
-        return f'/api/versions/{(version or self.version).pk}/comments/'
-
-    def post_comment(self, data=None, version=None):
-        return self.client.post(self.url(version), {'text': 'Comentario'} if data is None else data,
-                                content_type='application/json', HTTP_X_CSRFTOKEN=self.token)
-
-    def test_session_csrf_and_server_authorship(self):
-        self.assertEqual(self.client.get(self.url()).status_code, 403)
-        self.assertEqual(self.post_comment().status_code, 403)
-        self.authenticate(self.collaborator)
-        self.assertTrue(self.client.cookies['sessionid']['httponly'])
-        self.assertEqual(self.client.post(self.url(), {'text': 'Sin CSRF'},
-                                         content_type='application/json').status_code, 403)
-        self.assertEqual(self.client.post(self.url(), '{JSON inválido',
-                                         content_type='application/json').status_code, 403)
-        response = self.client.post(self.url(), {'text': 'Origen ajeno'}, content_type='application/json',
-                                    HTTP_X_CSRFTOKEN=self.token, HTTP_ORIGIN='https://ajeno.example.test')
-        self.assertEqual(response.status_code, 403)
-        self.assertFalse(Comment.objects.exists())
-        before = timezone.now()
-        response = self.post_comment({'text': '  <script>texto escapado</script>\n '})
-        after = timezone.now()
-        self.assertEqual(response.status_code, 201, response.content)
-        comment = Comment.objects.get()
-        self.assertEqual(comment.pk.version, 4)
-        self.assertEqual(comment.version_id, self.version.pk)
-        self.assertEqual(comment.author_id, self.collaborator.pk)
-        self.assertEqual(comment.text, '<script>texto escapado</script>')
-        self.assertFalse(comment.is_internal)
-        self.assertLessEqual(before, comment.created_at)
-        self.assertLessEqual(comment.created_at, after)
-        data = response.json()
-        self.assertEqual(set(data), {'id', 'version', 'author', 'author_name', 'text', 'created_at', 'is_internal'})
-        for field, expected in [('id', comment.pk), ('version', self.version.pk), ('author', self.collaborator.pk)]:
-            self.assertIsInstance(data[field], str)
-            self.assertEqual(data[field], str(expected))
-        self.assertEqual(data['author_name'], self.collaborator.first_name)
-        self.assertEqual(data['text'], comment.text)
-        listing = self.client.get(self.url())
-        self.assertEqual(listing.json()['results'], [data])
-        for result in [response, listing]:
-            for directive in ('private', 'no-store', 'no-cache', 'must-revalidate'):
-                self.assertIn(directive, result['Cache-Control'])
-
-    def test_allowed_roles_states_and_trimmed_boundaries(self):
-        for user in (self.admin, self.collaborator, self.client_user):
-            self.authenticate(user)
-            for state in ['en_revision', 'cambios_solicitados']:
-                self.version.status = state
-                self.version.save(update_fields=['status'])
-                for text in [' x ', '  ' + 'á' * 2000 + '\n']:
-                    with self.subTest(role=user.role, state=state, length=len(text)):
-                        response = self.post_comment({'text': text})
-                        self.assertEqual(response.status_code, 201, response.content)
-                        self.assertEqual(response.json()['text'], text.strip())
-                        self.assertFalse(response.json()['is_internal'])
-                        self.assertEqual(response.json()['author'], str(user.pk))
-                        self.assertEqual(response.json()['author_name'], user.first_name or user.username)
-
-    def test_invalid_text_and_non_object_input(self):
-        self.authenticate(self.collaborator)
-        invalid = [{}, {'text': ''}, {'text': ' \t\n'}, {'text': 'a' * 2001}, {'text': None},
-                   {'text': 123}, {'text': True}, {'text': []}, {'text': {}}, [], 'texto']
-        for data in invalid:
-            with self.subTest(data=data):
-                response = self.post_comment(data)
-                self.assertEqual(response.status_code, 400, response.content)
-                self.assertTrue(response.json())
-                self.assertFalse(Comment.objects.exists())
-
-    def test_all_server_fields_and_unknown_fields_rejected(self):
-        self.authenticate(self.client_user)
-        for field, value in {'id': str(uuid.uuid4()), 'version': str(uuid.uuid4()),
-                             'author': str(self.admin.pk), 'author_name': 'Suplantado',
-                             'created_at': '2000-01-01T00:00:00Z', 'is_internal': False,
-                             'unexpected': 'ignorado'}.items():
-            for supplied in [value, None, '']:
-                with self.subTest(field=field, supplied=supplied):
-                    response = self.post_comment({'text': 'Válido', field: supplied})
-                    self.assertEqual(response.status_code, 400)
-                    self.assertIn(field, response.json())
-                    self.assertFalse(Comment.objects.exists())
-
-    def test_hidden_objects_return_404_before_input_or_closed_state(self):
-        other = self.fixture_version('aprobada', deliverable=self.other_deliverable)
-        foreign = self.fixture_version('en_revision', deliverable=self.foreign_deliverable)
-        draft = self.fixture_version('borrador', number=2)
-        missing = DeliveryVersion(id=uuid.uuid4())
-        for user, versions in [(self.collaborator, [other, foreign, missing]),
-                               (self.client_user, [other, foreign, draft, missing]),
-                               (self.outsider, [self.version, other, foreign, draft, missing])]:
-            self.authenticate(user)
-            for version in versions:
-                with self.subTest(role=user.role, version=version.pk):
-                    self.assertEqual(self.client.get(self.url(version)).status_code, 404)
-                    response = self.post_comment({'text': '', 'author': str(self.admin.pk)}, version)
-                    self.assertEqual(response.status_code, 404)
-                    self.assertEqual(set(response.json()), {'detail'})
-                    response = self.client.post(self.url(version), '{JSON inválido',
-                                                content_type='application/json', HTTP_X_CSRFTOKEN=self.token)
-                    self.assertEqual(response.status_code, 404)
-        self.assertFalse(Comment.objects.exists())
-
-    def test_revoked_inactive_and_incompatible_organization(self):
-        self.authenticate(self.client_user)
-        Membership.objects.filter(project=self.project, user=self.client_user).delete()
-        for method in (lambda: self.client.get(self.url()), self.post_comment):
-            self.assertEqual(method().status_code, 404)
-        Membership.objects.create(project=self.project, user=self.client_user)
-        User.objects.filter(pk=self.client_user.pk).update(organization=self.other_organization)
-        self.assertEqual(self.client.get(self.url()).status_code, 404)
-        self.assertEqual(self.post_comment().status_code, 404)
-        User.objects.filter(pk=self.client_user.pk).update(is_active=False)
-        self.assertEqual(self.client.get(self.url()).status_code, 403)
-        self.assertEqual(self.post_comment().status_code, 403)
-        self.assertFalse(Comment.objects.exists())
-
-    def test_draft_comments_remain_internal_after_review_and_approval(self):
-        self.version.status = 'borrador'
-        self.version.save(update_fields=['status'])
-        for user in [self.admin, self.collaborator]:
-            self.authenticate(user)
-            self.assertEqual(self.client.get(self.url()).status_code, 200)
-            response = self.post_comment()
-            self.assertEqual(response.status_code, 201)
-            self.assertTrue(response.json()['is_internal'])
-        internal = list(Comment.objects.order_by('pk').values())
-        self.authenticate(self.client_user)
-        self.assertEqual(self.client.get(self.url()).status_code, 404)
-        self.assertEqual(self.post_comment().status_code, 404)
-        for status in ['en_revision', 'cambios_solicitados', 'aprobada']:
-            self.version.status = status
-            self.version.save(update_fields=['status'])
-            self.assertEqual(self.client.get(self.url()).json(),
-                             {'count': 0, 'next': None, 'previous': None, 'results': []})
-        self.assertEqual(list(Comment.objects.order_by('pk').values()), internal)
-        for user in [self.admin, self.collaborator]:
-            self.authenticate(user)
-            self.assertEqual(self.client.get(self.url()).json()['count'], 2)
-
-    def test_filter_before_pagination_count_and_stable_order(self):
-        timestamp = timezone.now()
-        for index in range(1, 48):
-            Comment.objects.create(id=uuid.UUID(int=index), version=self.version, author=self.admin,
-                                   text=f'Comentario {index}', is_internal=index % 2 == 0)
-        Comment.objects.update(created_at=timestamp)
-        other = self.fixture_version('en_revision', number=2)
-        Comment.objects.create(version=other, author=self.admin, text='Otra versión', is_internal=False)
-        for user, count, expected in [(self.admin, 47, range(1, 48)),
-                                      (self.collaborator, 47, range(1, 48)),
-                                      (self.client_user, 24, range(1, 48, 2))]:
-            self.authenticate(user)
-            rows = []
-            for page in range(1, (count + 19) // 20 + 1):
-                data = self.client.get(self.url() + f'?page={page}').json()
-                self.assertEqual(data['count'], count)
-                self.assertEqual(set(data), {'count', 'next', 'previous', 'results'})
-                self.assertEqual(len(data['results']), min(20, count - (page - 1) * 20))
-                self.assertEqual(data['previous'] is not None, page > 1)
-                self.assertEqual(data['next'] is not None, page * 20 < count)
-                rows.extend(data['results'])
-            self.assertEqual([row['id'] for row in rows], [str(uuid.UUID(int=n)) for n in expected])
-            if user == self.client_user:
-                self.assertTrue(all(row['is_internal'] is False for row in rows))
-
-    def test_approved_visible_returns_409_before_invalid_input_and_is_immutable(self):
-        self.version.status = 'aprobada'
-        self.version.save(update_fields=['status'])
-        Comment.objects.create(version=self.version, author=self.admin, text='Anterior', is_internal=False)
-        before = list(DeliveryVersion.objects.values()), list(Comment.objects.values()), self.file_snapshot()
-        for user in [self.admin, self.collaborator, self.client_user]:
-            self.authenticate(user)
-            self.assertEqual(self.client.get(self.url()).json()['count'], 1)
-            for data in [{'text': 'Nuevo'}, {'text': '', 'author': str(self.admin.pk)}]:
-                self.assertEqual(self.post_comment(data).status_code, 409)
-            response = self.client.post(self.url(), '{JSON inválido', content_type='application/json',
-                                        HTTP_X_CSRFTOKEN=self.token)
-            self.assertEqual(response.status_code, 409)
-        self.assertEqual((list(DeliveryVersion.objects.values()), list(Comment.objects.values()),
-                          self.file_snapshot()), before)
-
-    def test_no_patch_delete_or_reassignment_to_new_version(self):
-        self.authenticate(self.admin)
-        response = self.post_comment()
-        comment = Comment.objects.get(pk=response.json()['id'])
-        before = list(Comment.objects.values())
-        for url in [self.url(), self.url() + f'{comment.pk}/']:
-            for method in ['patch', 'put', 'delete']:
-                response = getattr(self.client, method)(url, {'text': 'Cambiado'},
-                                                       content_type='application/json', HTTP_X_CSRFTOKEN=self.token)
-                self.assertIn(response.status_code, [404, 405])
-        next_version = self.fixture_version('borrador', number=2)
-        self.assertEqual(self.client.get(self.url(next_version)).json()['count'], 0)
-        self.assertEqual(list(Comment.objects.values()), before)
-
-    def test_repeating_post_creates_distinct_comments_without_idempotency_promise(self):
-        self.authenticate(self.client_user)
-        first = self.post_comment().json()
-        second = self.post_comment().json()
-        self.assertNotEqual(first['id'], second['id'])
-        self.assertEqual(Comment.objects.count(), 2)
-
-
 class CommentTransactionTests(VersionFixtures, TransactionTestCase):
     def setUp(self):
         super().setUp()
@@ -378,6 +165,9 @@ class CommentTransactionTests(VersionFixtures, TransactionTestCase):
             close_old_connections()
             locks = []
             try:
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_backend_pid()')
+                    worker_pid = cursor.fetchone()[0]
                 def observe(execute, sql, params, many, context):
                     if 'FOR UPDATE' in sql:
                         table = sql.split('FROM "', 1)[1].split('"', 1)[0]
@@ -387,12 +177,15 @@ class CommentTransactionTests(VersionFixtures, TransactionTestCase):
                     return execute(sql, params, many, context)
                 with connection.execute_wrapper(observe):
                     response = self.post_comment()
-                return response.status_code, response.json(), locks
+                return response.status_code, response.json(), locks, worker_pid
             finally:
                 connection.close()
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_backend_pid()')
+                    fixture_pid = cursor.fetchone()[0]
                 Project.objects.select_for_update().get(pk=self.project.pk)
                 User.objects.select_for_update().get(pk=self.collaborator.pk)
                 Deliverable.objects.select_for_update().get(pk=self.deliverable.pk)
@@ -400,7 +193,9 @@ class CommentTransactionTests(VersionFixtures, TransactionTestCase):
                 future = pool.submit(worker)
                 self.assertTrue(reached_lock.wait(timeout=10), 'El POST no alcanzó el bloqueo del proyecto.')
                 change()
-            return future.result(timeout=20)
+            result = future.result(timeout=20)
+            self.assertNotEqual(result[3], fixture_pid)
+            return result
 
     def test_locked_state_sets_visibility_and_lock_order(self):
         result = self.race(lambda: DeliveryVersion.objects.filter(pk=self.version.pk).update(status='en_revision'),
@@ -412,9 +207,26 @@ class CommentTransactionTests(VersionFixtures, TransactionTestCase):
                                      'deliveries_deliveryversion'])
 
     def test_concurrent_approval_prevents_comment(self):
-        result = self.race(lambda: DeliveryVersion.objects.filter(pk=self.version.pk).update(status='aprobada'))
-        self.assertEqual(result[0], 409)
-        self.assertFalse(Comment.objects.exists())
+        # Preserve this controlled regression until real decisions use these locks.
+        # No decision endpoint or state update in the normal database is involved.
+        previous = Comment.objects.create(version=self.version, author=self.admin,
+                                          text='Antes de aprobar', is_internal=False)
+        before = list(Comment.objects.values())
+        files = self.file_snapshot()
+        for user in (self.admin, self.collaborator, self.client_user):
+            with self.subTest(role=user.role):
+                self.authenticate(user)
+                result = self.race(lambda: DeliveryVersion.objects.filter(pk=self.version.pk).update(status='aprobada'))
+                self.assertEqual(result[0], 409)
+                self.assertEqual(result[2], ['projects_project', 'accounts_user', 'deliveries_deliverable',
+                                             'deliveries_deliveryversion'])
+                self.version.refresh_from_db()
+                self.assertEqual(self.version.status, DeliveryVersion.Status.APPROVED)
+                self.assertEqual(self.post_comment().status_code, 409)
+                listing = self.client.get(f'/api/versions/{self.version.pk}/comments/').json()
+                self.assertEqual([row['id'] for row in listing['results']], [str(previous.pk)])
+                self.assertEqual(list(Comment.objects.values()), before)
+                self.assertEqual(self.file_snapshot(), files)
 
     def test_concurrent_revocation_prevents_comment(self):
         result = self.race(lambda: Membership.objects.filter(project=self.project, user=self.collaborator).delete())

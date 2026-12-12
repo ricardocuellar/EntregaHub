@@ -135,7 +135,7 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
     <CommentList key={`${page}:${refresh}`} version={version.id} page={page} onPage={setPage} />
     {team && version.status === 'borrador' && <p>Los comentarios del borrador son internos y seguirán ocultos al cliente al enviar a revisión.</p>}
     {!canComment && <p role="status">Esta versión no admite nuevos comentarios o ya no tienes acceso.</p>}
-    {(canComment || text.length > 0) && <form onSubmit={submit} aria-busy={busy}>
+    {canComment && <form onSubmit={submit} aria-busy={busy}>
       <fieldset disabled={busy || uncertain || !canComment} className="admin-fields">
         <label htmlFor="comment-text">Comentario
           <textarea id="comment-text" name="text" value={text} required rows={4}
