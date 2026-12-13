@@ -42,7 +42,7 @@ let serverUser = team;
 let versions: DeliveryVersion[] = [];
 let root: Root | undefined;
 let switchAccount: (user: typeof team) => Promise<void>;
-let selectVersion: (id: string) => void;
+let selectVersion: (id: string, targetDeliverable?: string) => void;
 
 window.fetch = async (input, options = {}) => {
   const url = new URL(String(input), window.location.origin);
@@ -73,7 +73,7 @@ function Fixture() {
   const session = useSession();
   const navigate = useNavigate();
   switchAccount = async user => { serverUser = user; await session.login(user.username, 'contraseña-ficticia'); };
-  selectVersion = id => navigate(`/deliverables/${deliverable}?version=${id}`);
+  selectVersion = (id, targetDeliverable = deliverable) => navigate(`/deliverables/${targetDeliverable}?version=${id}`);
   return session.user ? <DeliverableArea /> : <p>Comprobando sesión de fixture…</p>;
 }
 function assert(value: unknown, message: string): asserts value {
@@ -162,6 +162,60 @@ async function run() {
     await act(async () => root!.render(<CommentsPanel version={{ ...version, status: 'aprobada' }} role="colaborador" />));
     assert(!panel()?.querySelector('form'), 'Aprobada conserva un formulario con el texto pendiente');
     assert(has('Comentario previo visible'), 'Se ocultaron los comentarios anteriores');
+  });
+  await check('dos V1 de entregables distintos conservan sus comentarios al seleccionar y volver', async () => {
+    const otherDeliverable = '00000000-0000-4000-8000-000000000011';
+    const otherVersion = { ...nextVersion, deliverable: otherDeliverable, number: 1 };
+    assert(version.number === otherVersion.number && version.id !== otherVersion.id, 'La fixture debe tener dos V1 distintas');
+    const firstText = 'Comentario exclusivo de primera V1';
+    const secondText = 'Comentario exclusivo de segunda V1';
+    const savedText = 'Publicado únicamente en segunda V1';
+    const ownComments = new Map([
+      [version.id, [comment(version, firstText)]],
+      [otherVersion.id, [{ ...comment(otherVersion, secondText), id: '00000000-0000-4000-8000-000000000031' }]],
+    ]);
+    intercept = ({ url, options }) => {
+      if (url.pathname === `/api/deliverables/${otherDeliverable}/`) return response({
+        id: otherDeliverable, project: '00000000-0000-4000-8000-000000000040', title: 'Segunda entrega',
+        description: '', target_date: '2026-12-12', created_by: team.id, created_at: version.created_at,
+      });
+      for (const selected of [version, otherVersion]) {
+        if (url.pathname === `/api/deliverables/${selected.deliverable}/versions/`) return response(page([selected]));
+        if (url.pathname === `/api/versions/${selected.id}/`) return response(selected);
+        if (url.pathname === `/api/versions/${selected.id}/comments/`) {
+          const rows = ownComments.get(selected.id)!;
+          if (options.method === 'POST') {
+            const saved = { ...comment(selected, JSON.parse(String(options.body)).text),
+              id: '00000000-0000-4000-8000-000000000032' };
+            rows.push(saved);
+            return response(saved, 201);
+          }
+          return response(page(rows));
+        }
+      }
+    };
+    await mount(client);
+    await until(() => has(firstText));
+    assert(!has(secondText), 'Primera V1 muestra comentarios de la segunda');
+    await type('Texto pendiente de primera V1');
+    await act(async () => selectVersion(otherVersion.id, otherDeliverable));
+    await until(() => has(secondText));
+    assert(has('V1 seleccionada') && !has(firstText), 'La segunda V1 heredó comentarios por número');
+    assert(textarea()?.value === '', 'La segunda V1 heredó texto pendiente');
+    await type(savedText); await submit();
+    await until(() => has(savedText));
+    const post = requests.filter(r => r.options.method === 'POST' && r.url.pathname.endsWith('/comments/'));
+    assert(post.length === 1 && post[0].url.pathname === `/api/versions/${otherVersion.id}/comments/`, 'La publicación no usó el UUID seleccionado');
+    await act(async () => selectVersion(version.id));
+    await until(() => has(firstText));
+    assert(!has(secondText) && !has(savedText), 'Volver a primera V1 mezcló comentarios');
+    await act(async () => selectVersion(otherVersion.id, otherDeliverable));
+    await until(() => has(secondText) && has(savedText));
+    assert(!has(firstText), 'Recargar segunda V1 mezcló comentarios');
+    assert(ownComments.get(version.id)!.length === 1 && ownComments.get(otherVersion.id)!.length === 2,
+      'La publicación reasignó o duplicó comentarios entre versiones');
+    assert(requests.filter(r => r.url.pathname.endsWith('/comments/')).every(r =>
+      r.options.credentials === 'same-origin' && r.options.cache === 'no-store'), 'Se perdió sesión o política sin caché');
   });
   for (const target of ['versión', 'cuenta'] as const) {
     for (const outcome of ['éxito', 'error'] as const) {

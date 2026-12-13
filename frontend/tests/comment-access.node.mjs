@@ -10,7 +10,12 @@ import test from 'node:test';
 // Actual TSX/HTTP modules with controlled hooks, JSX and fetch.
 // These checks cover handlers and cleanup, not React DOM or browser behavior.
 let current;
+let nextId = 0;
 const hooks = {
+  useId() {
+    const h = current, i = h.index++;
+    return h.slots[i] ??= `fixture-${++nextId}`;
+  },
   useState(initial) {
     const h = current, i = h.index++;
     if (!(i in h.slots)) h.slots[i] = typeof initial === 'function' ? initial() : initial;
@@ -56,6 +61,7 @@ const calls = [];
 const context = vm.createContext({
   URL, Headers, FormData, File, AbortController, console,
   window: { location: { origin: 'http://localhost:5174' } },
+  document: { activeElement: null, body: {} },
   fetch: async (url, options) => { calls.push({ url: String(url), options }); return handler(String(url), options); },
 });
 const modules = new Map();
@@ -128,7 +134,7 @@ function text(tree) {
 const find = (h, predicate) => { h.render(); return nodes(h.tree).find(predicate); };
 const form = h => find(h, n => n.type === 'form');
 const button = (h, label) => find(h, n => n.type === 'button' && text(n).includes(label));
-const submit = h => form(h).props.onSubmit({ preventDefault() {} });
+const submit = h => form(h).props.onSubmit({ preventDefault() {}, currentTarget: { contains: () => false } });
 
 const saved = { id: 'comentario-fixture', version: version.id, text: 'Legítimo', is_internal: false };
 const fill = (h, value) => find(h, n => n.type === 'textarea').props.onChange({ target: { value } });
@@ -274,6 +280,77 @@ test('cambios de cuenta y versión generan claves nuevas antes de cargar datos',
   assert.notEqual(selected.key, other.key);
   search = new URLSearchParams();
   history.unmount(); area.unmount();
+});
+
+test('seleccionar dos V1 de entregables distintos consulta y conserva comentarios por UUID', async () => {
+  setup();
+  const other = { ...version, id: 'b756c8cd-5047-4d52-87fb-c7614ca76dce',
+    deliverable: '27f104da-7987-4e1b-aa65-582e489b0fc9', number: 1 };
+  const firstText = 'Exclusivo de primera V1', secondText = 'Exclusivo de segunda V1';
+  const newText = 'Publicado en segunda V1';
+  const comments = new Map([
+    [version.id, [{ ...saved, text: firstText }]],
+    [other.id, [{ ...saved, id: 'comentario-segunda-fixture', version: other.id, text: secondText }]],
+  ]);
+  handler = async (url, options) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/auth/csrf/') return response({ csrfToken: 'token-test' });
+    for (const selected of [version, other]) {
+      if (pathname === `/api/deliverables/${selected.deliverable}/versions/`) return response(page([selected]));
+      if (pathname === `/api/versions/${selected.id}/`) return response(selected);
+      if (pathname === `/api/versions/${selected.id}/comments/`) {
+        const rows = comments.get(selected.id);
+        if (options.method === 'POST') {
+          const created = { ...saved, id: 'nuevo-comentario-fixture', version: selected.id,
+            text: JSON.parse(options.body).text };
+          rows.push(created);
+          return response(created, 201);
+        }
+        return response(page(rows));
+      }
+    }
+    throw new Error(`Solicitud sin fixture: ${pathname}`);
+  };
+  let previousKey;
+  for (const selected of [version, other, version, other]) {
+    search = new URLSearchParams(`version=${selected.id}`);
+    const history = harness(VersionHistory, {
+      deliverable: selected.deliverable, page: 1, refresh: 0,
+      href: () => `/deliverables/${selected.deliverable}`,
+    });
+    const selection = find(history, n => typeof n.type === 'function' && n.props.id === selected.id);
+    if (previousKey) assert.notEqual(selection.key, previousKey, 'La selección usó el número V1 como identidad');
+    previousKey = selection.key;
+    const detail = harness(selection.type, selection.props);
+    detail.render(); await tick();
+    const panelNode = find(detail, n => n.type === CommentsPanel);
+    assert.equal(panelNode.props.version.number, 1);
+    assert.equal(panelNode.props.version.id, selected.id);
+    const panel = harness(panelNode.type, panelNode.props);
+    const read = async () => {
+      const node = find(panel, n => typeof n.type === 'function' && n.props.version === selected.id);
+      const list = harness(node.type, node.props);
+      list.render(); await tick();
+      const content = text(list.render());
+      list.unmount();
+      return content;
+    };
+    const content = await read();
+    assert.ok(content.includes(selected.id === version.id ? firstText : secondText));
+    assert.ok(!content.includes(selected.id === version.id ? secondText : firstText));
+    if (selected.id === other.id && comments.get(other.id).length === 1) {
+      fill(panel, newText); await submit(panel);
+      assert.ok((await read()).includes(newText), 'La recarga perdió el comentario publicado');
+      const post = calls.filter(c => c.options.method === 'POST').at(-1);
+      assert.equal(new URL(post.url).pathname, `/api/versions/${other.id}/comments/`);
+    } else if (selected.id === other.id) assert.ok(content.includes(newText));
+    else assert.ok(!content.includes(newText));
+    panel.unmount(); detail.unmount(); history.unmount();
+  }
+  assert.equal(comments.get(version.id).length, 1);
+  assert.equal(comments.get(other.id).length, 2);
+  assert.ok(calls.every(c => c.options.credentials === 'same-origin' && c.options.cache === 'no-store'));
+  search = new URLSearchParams();
 });
 
 for (const outcome of ['éxito', 'error']) {
