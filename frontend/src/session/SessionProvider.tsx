@@ -1,3 +1,4 @@
+import { clearDecisionAttempts } from '../features/deliveries/decisionAttempt';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../lib/http';
 
@@ -39,7 +40,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function logout() {
+    const account = state.user?.id;
     await api('/api/auth/logout/', { method: 'POST' });
+    if (account) { try { clearDecisionAttempts(account); } catch { /* Storage may be unavailable. */ } }
     setState({ status: 'ready', user: null });
   }
 

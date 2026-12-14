@@ -54,7 +54,7 @@ function DashboardContent({ page, role }: { page: number; role: string }) {
           <ul className="history-list">{state.data.activity.results.map(item => <li
             className="card history-card" key={`${item.kind}:${item.id}`}>
             <ActivityVersion item={item} />
-            <p>{item.actor_name} {item.kind === 'version' ? 'creó una versión' : item.kind === 'submission' ? 'envió una versión a revisión' : 'publicó un comentario'}.</p>
+            <p>{item.actor_name} {item.kind === 'version' ? 'creó una versión' : item.kind === 'submission' ? 'envió una versión a revisión' : item.kind === 'decision' ? 'registró una decisión' : 'publicó un comentario'}.</p>
             <HistoryMeta author={item.actor_name} date={item.created_at} />
             <div className="row history-actions"><Link to={`/deliverables/${item.deliverable}?version=${item.version}`}>Ver versión</Link>
               <Link to={`/deliverables/${item.deliverable}`}>Ver entregable</Link></div>

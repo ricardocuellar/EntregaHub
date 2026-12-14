@@ -1,7 +1,7 @@
 import type { DeliveryVersion, Page } from '../deliveries/types';
 
 export type Activity = {
-  kind: 'version' | 'comment' | 'submission';
+  kind: 'version' | 'comment' | 'submission' | 'decision';
   id: string;
   version: string;
   deliverable: string;

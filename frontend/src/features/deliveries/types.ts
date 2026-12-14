@@ -23,6 +23,7 @@ export type DeliveryVersion = {
   download_url: string;
   submitted_by: string | null;
   submitted_at: string | null;
+  decision: Decision | null;
 };
 
 export type Comment = {
@@ -33,4 +34,16 @@ export type Comment = {
   text: string;
   created_at: string;
   is_internal: boolean;
+};
+
+
+export type DecisionAction = 'aprobar' | 'solicitar_cambios';
+export type Decision = {
+  id: string;
+  version: string;
+  actor: string;
+  actor_name: string;
+  action: DecisionAction;
+  request_id: string;
+  created_at: string;
 };

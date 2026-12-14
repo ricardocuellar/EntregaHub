@@ -78,7 +78,7 @@ class HistoryTests(VersionFixtures, TestCase):
         self.assertEqual(self.client.get(self.versions_url() + '?page=3').status_code, 404)
         for row, version in zip(first['results'], visible):
             self.assertEqual(set(row), {'id', 'deliverable', 'number', 'status', 'author',
-                                        'author_name', 'created_at', 'download_url', 'submitted_by', 'submitted_at'})
+                                        'author_name', 'created_at', 'download_url', 'submitted_by', 'submitted_at', 'decision'})
             self.assertEqual(row['download_url'], f'/api/versions/{version.pk}/download/')
         self.assertNotIn(str(hidden.pk), str(before))
         for user in (self.admin, self.collaborator):

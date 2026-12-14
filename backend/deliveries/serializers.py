@@ -1,7 +1,7 @@
 from django.urls import reverse
 from rest_framework import serializers
 
-from deliveries.models import Comment, Deliverable, DeliveryVersion
+from deliveries.models import Comment, Decision, Deliverable, DeliveryVersion
 from deliveries.validators import validate_pdf
 
 
@@ -64,7 +64,40 @@ class CommentSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
 
+class DecisionSerializer(serializers.ModelSerializer):
+    version = serializers.PrimaryKeyRelatedField(read_only=True, pk_field=serializers.UUIDField())
+    actor = serializers.PrimaryKeyRelatedField(read_only=True, pk_field=serializers.UUIDField())
+    actor_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Decision
+        fields = ['id', 'version', 'actor', 'actor_name', 'action', 'request_id', 'created_at']
+        read_only_fields = fields
+
+    def get_actor_name(self, decision):
+        return decision.actor.first_name or decision.actor.username
+
+
+class DecisionInputSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=Decision.Action.choices)
+    request_id = serializers.UUIDField(required=True)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            errors = {field: ['Campo no permitido; la autoría y el estado los fija el servidor.']
+                      for field in data if field not in self.fields}
+            if errors:
+                raise serializers.ValidationError(errors)
+        return super().to_internal_value(data)
+
+    def validate_request_id(self, value):
+        if value.version != 4:
+            raise serializers.ValidationError('Se requiere un UUIDv4.')
+        return value
+
+
 class DeliveryVersionSerializer(serializers.ModelSerializer):
+    decision = DecisionSerializer(read_only=True, allow_null=True)
     submitted_by = serializers.PrimaryKeyRelatedField(
         read_only=True, pk_field=serializers.UUIDField(format="hex_verbose"),
     )
@@ -81,9 +114,9 @@ class DeliveryVersionSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeliveryVersion
         fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
-                  'download_url', 'pdf', 'submitted_by', 'submitted_at']
+                  'download_url', 'pdf', 'submitted_by', 'submitted_at', 'decision']
         read_only_fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
-                            'download_url', 'submitted_by', 'submitted_at']
+                            'download_url', 'submitted_by', 'submitted_at', 'decision']
 
     def get_author_name(self, version):
         return version.author.first_name or version.author.username

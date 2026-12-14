@@ -1,4 +1,6 @@
-import { useCallback } from 'react';
+import { ApiError } from '../../lib/http';
+import { DecisionPanel, DecisionSummary } from './DecisionPanel';
+import { useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../../session/SessionProvider';
 import { ReviewActions } from './ReviewActions';
@@ -12,6 +14,7 @@ function VersionMetadata({ version }: { version: DeliveryVersion }) {
   return <>
     <p><VersionStatus status={version.status} /></p>
     <HistoryMeta author={version.author_name} date={version.created_at} />
+    <DecisionSummary version={version} />
     {download ? <a className="button secondary" href={download}>Descargar PDF</a>
       : <p role="alert">Enlace de descarga no disponible.</p>}
   </>;
@@ -21,15 +24,20 @@ function SelectedVersion({ deliverable, id, refresh, onSubmitted }: { deliverabl
   const { user } = useSession();
   const load = useCallback((signal: AbortSignal) => getVersion(deliverable, id, signal), [deliverable, id, refresh]);
   const { state, retry } = useLoad(load);
+  const [confirmed, setConfirmed] = useState<DeliveryVersion | null>(null);
+  const denied = state.status === 'error' && state.error instanceof ApiError && [403, 404].includes(state.error.status);
+  const selectedVersion = denied ? null : confirmed ?? (state.status === 'ready' ? state.data : null);
   return <section className="card history-card selected-version" aria-label="Versión seleccionada"
     aria-busy={state.status === 'loading'}>
-    {state.status === 'loading' && <HistoryMessage>Cargando versión seleccionada…</HistoryMessage>}
+    {!selectedVersion && state.status === 'loading' && <HistoryMessage>Cargando versión seleccionada…</HistoryMessage>}
     {state.status === 'error' && <LoadError error={state.error} retry={retry} />}
-    {state.status === 'ready' && <>
-      <h4>V{state.data.number} seleccionada</h4>
-      <VersionMetadata version={state.data} />
-      {user && <ReviewActions version={state.data} role={user.role} onSubmitted={onSubmitted} />}
-      {user && <CommentsPanel key={`${user.id}:${state.data.id}`} version={state.data} role={user.role} />}
+    {selectedVersion && <>
+      <h4>V{selectedVersion.number} seleccionada</h4>
+      <VersionMetadata version={selectedVersion} />
+      {user && <ReviewActions version={selectedVersion} role={user.role} onSubmitted={onSubmitted} />}
+      {user && <DecisionPanel key={`decision:${user.id}:${selectedVersion.id}`} version={selectedVersion} user={user}
+        onUpdated={version => { setConfirmed(version.status === 'en_revision' ? null : version); onSubmitted(); }} />}
+      {user && <CommentsPanel key={`${user.id}:${selectedVersion.id}`} version={selectedVersion} role={user.role} />}
     </>}
   </section>;
 }

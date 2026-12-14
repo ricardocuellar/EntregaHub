@@ -28,3 +28,9 @@ class DeliverableAccess(BasePermission):
             request.method == 'POST'
             and user.role in (User.Role.ADMIN, User.Role.COLLABORATOR)
         )
+
+
+class DecisionAccess(BasePermission):
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(user and user.is_authenticated and user.is_active and user.role == User.Role.CLIENT)

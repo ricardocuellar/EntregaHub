@@ -58,3 +58,22 @@ class Comment(models.Model):
 
     class Meta:
         ordering = ['created_at', 'id']
+
+
+class Decision(models.Model):
+    class Action(models.TextChoices):
+        APPROVE = 'aprobar', 'Aprobar'
+        REQUEST_CHANGES = 'solicitar_cambios', 'Solicitar cambios'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    version = models.OneToOneField(DeliveryVersion, on_delete=models.PROTECT, related_name='decision')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    action = models.CharField(max_length=20, choices=Action.choices)
+    request_id = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['actor', 'request_id'], name='unique_actor_decision_request'),
+        ]

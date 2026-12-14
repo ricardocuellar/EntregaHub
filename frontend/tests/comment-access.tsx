@@ -19,6 +19,7 @@ const version: DeliveryVersion = {
   id: '00000000-0000-4000-8000-000000000020', deliverable, number: 1,
   author: team.id, author_name: team.name, created_at: '2026-12-01T10:00:00Z', status: 'en_revision',
   download_url: '/api/versions/00000000-0000-4000-8000-000000000020/download/',
+  submitted_by: null, submitted_at: null, decision: null,
 };
 const nextVersion = { ...version, id: '00000000-0000-4000-8000-000000000021', number: 2 };
 const comment = (v = version, text = 'Comentario previo visible'): Comment => ({

@@ -1,6 +1,6 @@
 import { api, ApiError } from '../../lib/http';
 import { allPages, send } from '../projects/api';
-import type { Comment, Deliverable, DeliverableInput, DeliveryVersion, Page } from './types';
+import type { Decision, DecisionAction, Comment, Deliverable, DeliverableInput, DeliveryVersion, Page } from './types';
 
 export const DELIVERIES_PAGE_SIZE = 20;
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -82,4 +82,9 @@ export function submitReview(version: string, signal?: AbortSignal) {
   return api<DeliveryVersion>(`/api/versions/${encodeURIComponent(version)}/submit-review/`, {
     method: 'POST', signal,
   });
+}
+
+
+export function createDecision(version: string, action: DecisionAction, request_id: string, signal?: AbortSignal) {
+  return send<Decision>(`/api/versions/${encodeURIComponent(version)}/decisions/`, 'POST', { action, request_id }, signal);
 }

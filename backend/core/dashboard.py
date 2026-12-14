@@ -7,13 +7,13 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from deliveries.models import DeliveryVersion
+from deliveries.models import Decision, DeliveryVersion
 from deliveries.queries import visible_comments, visible_deliverables, visible_versions
 from projects.permissions import ProjectAccess, visible_projects
 
 
 class ActivitySerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=['version', 'comment', 'submission'])
+    kind = serializers.ChoiceField(choices=['version', 'comment', 'submission', 'decision'])
     id = serializers.UUIDField()
     version = serializers.UUIDField()
     deliverable = serializers.UUIDField()
@@ -49,7 +49,13 @@ def activity_for(user):
         actor_name=Coalesce(NullIf('submitted_by__first_name', Value('')), 'submitted_by__username'),
         event_time=F('submitted_at'),
     ).values_list('kind', 'id', 'version', 'deliverable', 'actor', 'actor_name', 'event_time')
-    return versions.union(comments, submissions, all=True).order_by('-created_at', 'kind', 'id')
+    decisions = Decision.objects.filter(version__in=visible_versions(user)).order_by().values(
+        'id', 'version', 'created_at', kind=Value('decision', output_field=CharField()),
+        deliverable=F('version__deliverable_id'),
+        activity_actor=F('actor_id'),
+        actor_name=Coalesce(NullIf('actor__first_name', Value('')), 'actor__username'),
+    ).values_list('kind', 'id', 'version', 'deliverable', 'activity_actor', 'actor_name', 'created_at')
+    return versions.union(comments, submissions, decisions, all=True).order_by('-created_at', 'kind', 'id')
 
 
 @method_decorator(never_cache, name='dispatch')

@@ -1,13 +1,15 @@
 import logging
 
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from rest_framework.exceptions import APIException
 from rest_framework.generics import get_object_or_404
 
 from accounts.models import User
-from deliveries.models import Deliverable, DeliveryVersion
+from deliveries.models import Decision, Deliverable, DeliveryVersion
 from deliveries.queries import visible_versions
-from deliveries.serializers import CommentSerializer, DeliveryVersionSerializer
+from deliveries.serializers import (
+    CommentSerializer, DecisionInputSerializer, DecisionSerializer, DeliveryVersionSerializer,
+)
 from projects.models import Project
 from projects.permissions import visible_projects
 
@@ -128,3 +130,51 @@ def submit_review(*, version, user):
         elif locked.status != DeliveryVersion.Status.IN_REVIEW:
             raise VersionConflict('Esta versión no puede enviarse a revisión.')
         return DeliveryVersionSerializer(locked).data
+
+
+class DecisionConflict(APIException):
+    status_code = 409
+    default_detail = 'La revisión ya está cerrada o la clave corresponde a otro contenido.'
+
+
+def _decide_locked(*, version, user, data, recovering=False):
+    with transaction.atomic():
+        get_object_or_404(Project.objects.select_for_update(), pk=version.deliverable.project_id)
+        current_user = get_object_or_404(
+            User.objects.select_for_update(), pk=user.pk, is_active=True, role=User.Role.CLIENT,
+        )
+        deliverable = get_object_or_404(
+            Deliverable.objects.select_for_update(of=('self',)).filter(
+                project__in=visible_projects(current_user)), pk=version.deliverable_id,
+        )
+        locked = get_object_or_404(
+            visible_versions(current_user).select_for_update(of=('self',)),
+            pk=version.pk, deliverable=deliverable,
+        )
+        serializer = DecisionInputSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        content = serializer.validated_data
+        existing = Decision.objects.select_related('actor').filter(
+            actor=current_user, request_id=content['request_id'],
+        ).first()
+        if existing:
+            if existing.version_id != locked.pk or existing.action != content['action']:
+                raise DecisionConflict()
+            return DecisionSerializer(existing).data, 200
+        if (recovering or locked.status != DeliveryVersion.Status.IN_REVIEW
+                or Decision.objects.filter(version=locked).exists()):
+            raise DecisionConflict()
+        decision = Decision.objects.create(version=locked, actor=current_user, **content)
+        locked.status = (DeliveryVersion.Status.APPROVED if decision.action == Decision.Action.APPROVE
+                         else DeliveryVersion.Status.CHANGES_REQUESTED)
+        locked.save(update_fields=['status'])
+        return DecisionSerializer(decision).data, 201
+
+
+def create_decision(*, version, user, data):
+    try:
+        return _decide_locked(version=version, user=user, data=data)
+    except IntegrityError:
+        # The failed atomic block has exited and rolled back both effects.
+        # Reacquire locks and reauthorize before resolving any uniqueness race.
+        return _decide_locked(version=version, user=user, data=data, recovering=True)

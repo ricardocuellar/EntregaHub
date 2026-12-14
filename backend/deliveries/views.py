@@ -6,7 +6,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from deliveries.permissions import CommentAccess, CommentSessionAuthentication, DeliverableAccess
+from deliveries.permissions import CommentAccess, CommentSessionAuthentication, DecisionAccess, DeliverableAccess
 from deliveries.queries import visible_comments, visible_deliverables, visible_versions
 from deliveries.serializers import CommentSerializer, DeliverableSerializer, DeliveryVersionSerializer
 from deliveries.services import create_comment, create_version, ensure_commentable
@@ -84,7 +84,7 @@ class DeliverableVersionsView(ListCreateAPIView):
 
     def get_queryset(self):
         deliverable = get_object_or_404(visible_deliverables(self.request.user), pk=self.kwargs['pk'])
-        return visible_versions(self.request.user).select_related('author').filter(deliverable=deliverable)
+        return visible_versions(self.request.user).select_related('author', 'decision__actor').filter(deliverable=deliverable)
 
     def create(self, request, *args, **kwargs):
         deliverable = get_object_or_404(visible_deliverables(request.user), pk=kwargs['pk'])
@@ -102,7 +102,7 @@ class VersionDetailView(RetrieveAPIView):
     http_method_names = ['get', 'head', 'options']
 
     def get_queryset(self):
-        return visible_versions(self.request.user).select_related('author')
+        return visible_versions(self.request.user).select_related('author', 'decision__actor')
 
 
 @method_decorator(cache_control(private=True, no_store=True), name='dispatch')
@@ -143,3 +143,18 @@ class SubmitReviewView(RetrieveAPIView):
         if request.META.get('CONTENT_LENGTH', '0') not in ('', '0'):
             raise ValidationError('El cuerpo debe estar vacío.')
         return Response(submit_review(version=version, user=request.user))
+
+
+@method_decorator(never_cache, name='dispatch')
+class VersionDecisionsView(RetrieveAPIView):
+    permission_classes = [DecisionAccess]
+    authentication_classes = [CommentSessionAuthentication]
+    http_method_names = ['post', 'options']
+
+    def post(self, request, *args, **kwargs):
+        from deliveries.services import create_decision
+        version = get_object_or_404(
+            visible_versions(request.user).select_related('deliverable'), pk=kwargs['pk'],
+        )
+        data, status = create_decision(version=version, user=request.user, data=request.data)
+        return Response(data, status=status)
