@@ -166,6 +166,40 @@ async function run() {
     assert(new Headers(post.options.headers).get('X-CSRFToken') === 'csrf-fixture', 'Falta CSRF');
     assert(post.options.credentials === 'same-origin' && post.options.cache === 'no-store', 'Cambió sesión/caché');
   });
+  await check('aprobación pasa a consulta y conserva comentarios, autoría, historial y descarga tras remontar', async () => {
+    sessionStorage.removeItem(ownKey);
+    let approved: DeliveryVersion | undefined;
+    intercept = ({ url, options }) => {
+      if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) {
+        approved = { ...version, status: 'aprobada', decision: decisionFrom(String(options.body)) };
+        versions = [approved, nextVersion];
+        return response(approved.decision, 201);
+      }
+    };
+    const assertConsultation = async () => {
+      await until(() => host.querySelectorAll('[aria-label="Decisión registrada"]').length === 2
+        && has('Comentario previo visible'));
+      const selected = host.querySelector('.selected-version')!;
+      assert(selected.textContent?.includes('Aprobada'), 'No aparece aprobada');
+      assert(selected.textContent?.includes(team.name), 'Se perdió la autoría');
+      assert(selected.querySelector(`time[datetime="${version.created_at}"]`), 'Se perdió la fecha');
+      assert(!selected.querySelector('textarea, form'), 'Aprobada conserva formulario de comentario');
+      assert(!decisionButton('Aprobar') && !decisionButton('Solicitar cambios'), 'Aprobada conserva decisiones');
+      const downloads = host.querySelectorAll<HTMLAnchorElement>(`a[href="${version.download_url}"]`);
+      assert(downloads.length === 2, 'Selección/historial perdieron la descarga privada de V1');
+      assert(!requests.some(r => r.options.method === 'POST' && r.url.pathname.endsWith('/comments/')),
+        'La transición publicó un comentario');
+    };
+    await mount(client);
+    await until(() => has('Comentario previo visible'));
+    await clickDecision('Aprobar');
+    await assertConsultation();
+    assert(approved && decisionPosts().length === 1, 'No se confirmó una sola aprobación');
+    await act(async () => root!.unmount()); root = undefined;
+    await mount(client, approved);
+    await assertConsultation();
+    assert(decisionPosts().length === 1, 'Consultar aprobada volvió a decidir');
+  });
   await check('intento incierto remonta, conserva clave/acción y reintenta el mismo contenido', async () => {
     sessionStorage.removeItem(ownKey);
     let succeed = false;

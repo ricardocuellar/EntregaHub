@@ -116,6 +116,7 @@ async function namespace(name) {
 const { DecisionPanel, DecisionSummary } = await namespace('features/deliveries/DecisionPanel.tsx');
 const attempts = await namespace('features/deliveries/decisionAttempt.ts');
 const { VersionHistory } = await namespace('features/deliveries/VersionHistory.tsx');
+const { CommentsPanel } = await namespace('features/deliveries/CommentsPanel.tsx');
 const version = {
   id: '5100e1c3-ac7f-415d-a42a-859b711247d6', deliverable: 'c543a52e-650a-4b8d-ac6d-81f93a3eed91', number: 1,
   author: user.id, author_name: 'Fixture', created_at: '2026-12-09T10:00:00Z', status: 'en_revision',
@@ -295,6 +296,70 @@ test('SelectedVersion actualiza estado/historial y conserva decisión cerrada si
   node.props.refresh++; selected.render(); await tick(); selected.render();
   assert.equal(nodes(selected.tree).some(n => n.type?.name === 'VersionMetadata'), false);
   selected.unmount(); history.unmount(); search = new URLSearchParams();
+});
+
+test('aprobar deja consulta con comentarios previos y descarga en selección e historial', async () => {
+  setup(); user = client; search = new URLSearchParams(`version=${version.id}`);
+  const page = rows => ({ count: rows.length, results: rows, next: null, previous: null });
+  let currentVersion = version;
+  const previous = { id: randomUUID(), version: version.id, author: client.id,
+    author_name: 'Cliente fixture', created_at: version.created_at,
+    text: 'Comentario previo visible', is_internal: false };
+  handler = async (url, options) => {
+    const pathname = new URL(url).pathname;
+    if (pathname.endsWith('/csrf/')) return response({ csrfToken: 'fixture-csrf' });
+    if (pathname.endsWith('/decisions/') && options.method === 'POST') {
+      const decision = accepted(JSON.parse(options.body));
+      currentVersion = { ...version, status: 'aprobada', decision };
+      return response(decision, 201);
+    }
+    if (pathname.endsWith('/comments/')) return response(page([previous]));
+    return response(url.includes('/deliverables/') ? page([currentVersion]) : currentVersion);
+  };
+  const props = { deliverable: version.deliverable, page: 1, refresh: 0,
+    href: () => '/fixture', onSubmitted: () => { props.refresh++; } };
+  const history = harness(VersionHistory, props);
+  history.render(); await tick(); history.render();
+  const selectedNode = nodes(history.tree).find(n => typeof n.type === 'function' && n.props.id === version.id);
+  const selected = harness(selectedNode.type, selectedNode.props);
+  selected.render(); await tick(); selected.render();
+  const commentNode = nodes(selected.tree).find(n => n.type === CommentsPanel);
+  const comments = harness(CommentsPanel, commentNode.props);
+  comments.render();
+  const listNode = nodes(comments.tree).find(n => typeof n.type === 'function' && n.props.version === version.id);
+  const list = harness(listNode.type, listNode.props);
+  list.render(); await tick();
+  assert.match(text(list.render()), /Comentario previo visible/);
+  const decisionNode = nodes(selected.tree).find(n => n.type === DecisionPanel);
+  const decisionPanel = harness(DecisionPanel, decisionNode.props);
+  await click(decisionPanel, 'Aprobar');
+  assert.equal(currentVersion.status, 'aprobada');
+  selected.render();
+  const closedComments = nodes(selected.tree).find(n => n.type === CommentsPanel);
+  assert.equal(closedComments.key, commentNode.key);
+  commentNode.props.version = closedComments.props.version;
+  assert.equal(nodes(comments.render()).some(n => n.type === 'form'), false);
+  assert.match(text(list.render()), /Comentario previo visible/);
+  assert.equal(button(decisionPanel, 'Aprobar'), undefined);
+  history.render(); await tick(); history.render();
+  for (const tree of [selected.tree, history.tree]) {
+    const metadata = nodes(tree).find(n => n.type?.name === 'VersionMetadata');
+    assert.equal(metadata.props.version.id, version.id);
+    assert.equal(metadata.props.version.author, version.author);
+    assert.equal(metadata.props.version.created_at, version.created_at);
+    assert.equal(metadata.props.version.decision.id, currentVersion.decision.id);
+    const rendered = nodes(metadata.type(metadata.props));
+    assert.equal(rendered.find(n => n.type === 'a').props.href, version.download_url);
+    assert.equal(rendered.find(n => n.type === DecisionSummary).props.version.status, 'aprobada');
+  }
+  const reloaded = harness(selectedNode.type, { ...selectedNode.props, refresh: props.refresh });
+  reloaded.render(); await tick(); reloaded.render();
+  const reloadedComments = nodes(reloaded.tree).find(n => n.type === CommentsPanel);
+  assert.equal(reloadedComments.props.version.status, 'aprobada');
+  assert.equal(posts().length, 1);
+  assert.ok(calls.every(c => c.options.credentials === 'same-origin' && c.options.cache === 'no-store'));
+  for (const h of [reloaded, decisionPanel, list, comments, selected, history]) h.unmount();
+  search = new URLSearchParams();
 });
 
 // Load the real provider after the history module's controlled session import.
