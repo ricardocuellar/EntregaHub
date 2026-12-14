@@ -86,7 +86,7 @@ function DeliverableDetail({ id, projectPage, deliverablesPage, versionsPage }: 
         setSaved(version);
         setRefresh(value => value + 1);
       }} onHistoryChanged={() => setRefresh(value => value + 1)} />}
-      <VersionHistory deliverable={id} page={versionsPage} refresh={refresh} href={href} />
+      <VersionHistory deliverable={id} page={versionsPage} refresh={refresh} href={href} onSubmitted={() => setRefresh(value => value + 1)} />
     </>}
   </section>;
 }

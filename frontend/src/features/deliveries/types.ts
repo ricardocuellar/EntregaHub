@@ -21,6 +21,8 @@ export type DeliveryVersion = {
   created_at: string;
   status: 'borrador' | 'en_revision' | 'cambios_solicitados' | 'aprobada';
   download_url: string;
+  submitted_by: string | null;
+  submitted_at: string | null;
 };
 
 export type Comment = {

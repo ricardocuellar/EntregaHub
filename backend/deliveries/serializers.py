@@ -65,6 +65,9 @@ class CommentSerializer(serializers.ModelSerializer):
 
 
 class DeliveryVersionSerializer(serializers.ModelSerializer):
+    submitted_by = serializers.PrimaryKeyRelatedField(
+        read_only=True, pk_field=serializers.UUIDField(format="hex_verbose"),
+    )
     deliverable = serializers.PrimaryKeyRelatedField(
         read_only=True, pk_field=serializers.UUIDField(format='hex_verbose'),
     )
@@ -78,9 +81,9 @@ class DeliveryVersionSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeliveryVersion
         fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
-                  'download_url', 'pdf']
+                  'download_url', 'pdf', 'submitted_by', 'submitted_at']
         read_only_fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
-                            'download_url']
+                            'download_url', 'submitted_by', 'submitted_at']
 
     def get_author_name(self, version):
         return version.author.first_name or version.author.username

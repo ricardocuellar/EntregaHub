@@ -103,3 +103,28 @@ def create_version(*, deliverable, user, upload):
         if isinstance(error, (OSError, DatabaseError)):
             raise VersionWriteError() from error
         raise
+
+
+def submit_review(*, version, user):
+    from django.utils import timezone
+    with transaction.atomic():
+        get_object_or_404(Project.objects.select_for_update(), pk=version.deliverable.project_id)
+        current_user = get_object_or_404(
+            User.objects.select_for_update(), pk=user.pk, is_active=True,
+            role__in=[User.Role.ADMIN, User.Role.COLLABORATOR],
+        )
+        deliverable = get_object_or_404(
+            Deliverable.objects.select_for_update(of=('self',)).filter(
+                project__in=visible_projects(current_user)), pk=version.deliverable_id,
+        )
+        locked = get_object_or_404(
+            DeliveryVersion.objects.select_for_update(), pk=version.pk, deliverable=deliverable,
+        )
+        if locked.status == DeliveryVersion.Status.DRAFT:
+            locked.status = DeliveryVersion.Status.IN_REVIEW
+            locked.submitted_by = current_user
+            locked.submitted_at = timezone.now()
+            locked.save(update_fields=['status', 'submitted_by', 'submitted_at'])
+        elif locked.status != DeliveryVersion.Status.IN_REVIEW:
+            raise VersionConflict('Esta versión no puede enviarse a revisión.')
+        return DeliveryVersionSerializer(locked).data

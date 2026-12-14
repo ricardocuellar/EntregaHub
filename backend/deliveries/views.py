@@ -126,3 +126,20 @@ class VersionDownloadView(RetrieveAPIView):
         )
         response['X-Content-Type-Options'] = 'nosniff'
         return response
+
+
+@method_decorator(never_cache, name='dispatch')
+class SubmitReviewView(RetrieveAPIView):
+    permission_classes = [DeliverableAccess]
+    authentication_classes = [CommentSessionAuthentication]
+    http_method_names = ['post', 'options']
+
+    def post(self, request, *args, **kwargs):
+        from rest_framework.exceptions import ValidationError
+        from deliveries.services import submit_review
+        version = get_object_or_404(
+            visible_versions(request.user).select_related('deliverable'), pk=kwargs['pk'],
+        )
+        if request.META.get('CONTENT_LENGTH', '0') not in ('', '0'):
+            raise ValidationError('El cuerpo debe estar vacío.')
+        return Response(submit_review(version=version, user=request.user))

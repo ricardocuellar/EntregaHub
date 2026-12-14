@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../../session/SessionProvider';
+import { ReviewActions } from './ReviewActions';
 import { CommentsPanel } from './CommentsPanel';
 import { downloadHref, getVersion, getVersions } from './api';
 import { Count, HistoryMessage, HistoryMeta, LoadError, Pagination, useLoad, VersionStatus } from './historyUi';
@@ -16,9 +17,9 @@ function VersionMetadata({ version }: { version: DeliveryVersion }) {
   </>;
 }
 
-function SelectedVersion({ deliverable, id }: { deliverable: string; id: string }) {
+function SelectedVersion({ deliverable, id, refresh, onSubmitted }: { deliverable: string; id: string; refresh: number; onSubmitted: () => void }) {
   const { user } = useSession();
-  const load = useCallback((signal: AbortSignal) => getVersion(deliverable, id, signal), [deliverable, id]);
+  const load = useCallback((signal: AbortSignal) => getVersion(deliverable, id, signal), [deliverable, id, refresh]);
   const { state, retry } = useLoad(load);
   return <section className="card history-card selected-version" aria-label="Versión seleccionada"
     aria-busy={state.status === 'loading'}>
@@ -27,15 +28,17 @@ function SelectedVersion({ deliverable, id }: { deliverable: string; id: string 
     {state.status === 'ready' && <>
       <h4>V{state.data.number} seleccionada</h4>
       <VersionMetadata version={state.data} />
+      {user && <ReviewActions version={state.data} role={user.role} onSubmitted={onSubmitted} />}
       {user && <CommentsPanel key={`${user.id}:${state.data.id}`} version={state.data} role={user.role} />}
     </>}
   </section>;
 }
 
-export function VersionHistory({ deliverable, page, refresh, href }: {
+export function VersionHistory({ deliverable, page, refresh, href, onSubmitted }: {
   deliverable: string;
   page: number;
   refresh: number;
+  onSubmitted: () => void;
   href: (page: number) => string;
 }) {
   const [search] = useSearchParams();
@@ -51,7 +54,7 @@ export function VersionHistory({ deliverable, page, refresh, href }: {
     aria-busy={state.status === 'loading'}>
     <h3 id="versions-heading">Historial de versiones</h3>
     {selected && <>
-      <SelectedVersion key={selected} deliverable={deliverable} id={selected} />
+      <SelectedVersion key={selected} deliverable={deliverable} id={selected} refresh={refresh} onSubmitted={onSubmitted} />
       <Link to={versionHref(null)}>Cerrar selección</Link>
     </>}
     {state.status === 'loading' && <HistoryMessage>Cargando versiones…</HistoryMessage>}

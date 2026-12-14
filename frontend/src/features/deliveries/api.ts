@@ -77,3 +77,9 @@ export function downloadHref(version: DeliveryVersion) {
   const expected = `/api/versions/${encodeURIComponent(version.id)}/download/`;
   return version.download_url === expected ? expected : null;
 }
+
+export function submitReview(version: string, signal?: AbortSignal) {
+  return api<DeliveryVersion>(`/api/versions/${encodeURIComponent(version)}/submit-review/`, {
+    method: 'POST', signal,
+  });
+}

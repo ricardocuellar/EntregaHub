@@ -13,7 +13,7 @@ from projects.permissions import ProjectAccess, visible_projects
 
 
 class ActivitySerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=['version', 'comment'])
+    kind = serializers.ChoiceField(choices=['version', 'comment', 'submission'])
     id = serializers.UUIDField()
     version = serializers.UUIDField()
     deliverable = serializers.UUIDField()
@@ -41,7 +41,15 @@ def activity_for(user):
     ).values(*fields)
     # UNION ALL retains records even when UUIDs coincide across the two tables.
     # Pagination and count run on the filtered union, without loading all activity.
-    return versions.union(comments, all=True).order_by('-created_at', 'kind', 'id')
+    submissions = visible_versions(user).filter(
+        submitted_at__isnull=False, submitted_by__isnull=False,
+    ).order_by().values(
+        'id', 'deliverable', kind=Value('submission', output_field=CharField()),
+        version=F('id'), actor=F('submitted_by_id'),
+        actor_name=Coalesce(NullIf('submitted_by__first_name', Value('')), 'submitted_by__username'),
+        event_time=F('submitted_at'),
+    ).values_list('kind', 'id', 'version', 'deliverable', 'actor', 'actor_name', 'event_time')
+    return versions.union(comments, submissions, all=True).order_by('-created_at', 'kind', 'id')
 
 
 @method_decorator(never_cache, name='dispatch')

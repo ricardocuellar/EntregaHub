@@ -127,7 +127,7 @@ class VersionApiTests(VersionFixtures, TestCase):
         self.assertLessEqual(version.created_at, after)
         data = response.json()
         self.assertEqual(set(data), {'id', 'deliverable', 'number', 'author', 'author_name', 'created_at',
-                                    'status', 'download_url'})
+                                    'status', 'download_url', 'submitted_by', 'submitted_at'})
         self.assertEqual(data['id'], str(version.pk))
         self.assertEqual(data['deliverable'], str(self.deliverable.pk))
         self.assertEqual(data['author'], str(self.collaborator.pk))
@@ -148,6 +148,7 @@ class VersionApiTests(VersionFixtures, TestCase):
             'author': str(self.admin.pk), 'author_name': 'Suplantado',
             'created_at': '2000-01-01T00:00:00Z', 'status': 'aprobada',
             'download_url': '/archivo-recibido.pdf',
+            'submitted_by': str(self.admin.pk), 'submitted_at': '2000-01-01T00:00:00Z',
         }.items():
             for supplied in (value, ''):
                 with self.subTest(field=field, supplied=supplied):
@@ -321,7 +322,7 @@ class VersionApiTests(VersionFixtures, TestCase):
         self.assertEqual([row['id'] for row in first['results'] + second['results']], [str(v.pk) for v in visible])
         for row in first['results'] + second['results']:
             self.assertEqual(set(row), {'id', 'deliverable', 'number', 'author', 'author_name', 'created_at',
-                                       'status', 'download_url'})
+                                       'status', 'download_url', 'submitted_by', 'submitted_at'})
         listing = self.client.get(f'/api/projects/{self.project.pk}/deliverables/').json()
         self.assertEqual(listing['count'], 1)
         self.assertEqual([row['id'] for row in listing['results']], [str(self.deliverable.pk)])
