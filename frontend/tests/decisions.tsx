@@ -6,7 +6,7 @@ import { DeliverableArea } from '../src/features/deliveries/DeliverableArea';
 import type { Comment, Decision, DeliveryVersion } from '../src/features/deliveries/types';
 import { SessionProvider, useSession } from '../src/session/SessionProvider';
 
-// Open /tests/comment-access.html in the current Vite server. Real React DOM,
+// Open /tests/decisions.html in the current Vite server. Real React DOM,
 // routing, session, HTTP client and aborts; only fetch is replaced, before mount.
 // All HTTP responses are fixtures; normal data and authentication are untouched.
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -128,7 +128,36 @@ function decisionFrom(body: string): Decision {
     action, request_id, created_at: version.created_at };
 }
 const ownKey = decisionAttemptKey(client.id, version.id);
+const reloadKey = 'entregahub:fixture:decision-reload';
 async function run() {
+  const reload = sessionStorage.getItem(reloadKey);
+  if (reload) {
+    const saved = JSON.parse(reload) as { body: string; decision: Decision; results: string };
+    results.textContent = saved.results;
+    await check('recarga real conserva intento y reenvía la misma clave para recuperar su Decision (200)', async () => {
+      intercept = ({ url, options }) => {
+        if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) {
+          assert(String(options.body) === saved.body, 'Recarga real cambió clave/acción');
+          versions = [{ ...version, status: 'aprobada', decision: saved.decision }, nextVersion];
+          return response(saved.decision, 200);
+        }
+      };
+      await mount(client);
+      await until(() => { const button = decisionButton('Reintentar el mismo intento'); return button && !button.disabled; });
+      const restored = readDecisionAttempt(client.id, version.id)!;
+      assert(restored.request_id === saved.decision.request_id && restored.action === saved.decision.action,
+        'Recarga real no recuperó usuario/versión/clave/acción');
+      assert(decisionPosts().length === 0, 'Recarga real reenvió automáticamente');
+      await clickDecision('Reintentar el mismo intento');
+      await until(() => has('Decisión confirmada.'));
+      assert(decisionPosts().length === 1 && !sessionStorage.getItem(ownKey), 'Recarga duplicó o no resolvió intento');
+      await until(() => host.querySelectorAll('[aria-label="Decisión registrada"]').length === 2);
+    });
+    sessionStorage.removeItem(reloadKey);
+    results.textContent += '\nTodas las comprobaciones pasaron.';
+    document.documentElement.dataset.result = 'passed';
+    return;
+  }
   results.textContent = 'React DOM real; HTTP simulado; sin escrituras en backend.';
   await check('solo cliente en revisión puede decidir; los tres roles conservan decisión cerrada', async () => {
     for (const role of ['administrador', 'colaborador', 'cliente']) {
@@ -200,12 +229,12 @@ async function run() {
     await assertConsultation();
     assert(decisionPosts().length === 1, 'Consultar aprobada volvió a decidir');
   });
-  await check('intento incierto remonta, conserva clave/acción y reintenta el mismo contenido', async () => {
+  await check('timeout remonta, conserva usuario/versión/clave/acción y reintenta el mismo contenido', async () => {
     sessionStorage.removeItem(ownKey);
     let succeed = false;
     intercept = ({ url, options }) => {
       if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) {
-        if (!succeed) return response({ detail: 'Servicio incierto' }, 503);
+        if (!succeed) return Promise.reject(new DOMException('Timeout de transporte', 'TimeoutError'));
         const decision = decisionFrom(String(options.body));
         versions = [{ ...version, status: 'cambios_solicitados', decision }, nextVersion];
         return response(decision, 200);
@@ -216,6 +245,9 @@ async function run() {
     const firstBody = String(decisionPosts()[0].options.body);
     const original = readDecisionAttempt(client.id, version.id)!;
     assert(original.action === 'solicitar_cambios', 'Cambió acción');
+    assert(original.request_id === JSON.parse(firstBody).request_id && original.state === 'uncertain', 'No conservó clave/estado');
+    assert(!readDecisionAttempt(team.id, version.id) && !readDecisionAttempt(client.id, nextVersion.id), 'Intento fuera de usuario/versión');
+    assert(Object.keys(JSON.parse(sessionStorage.getItem(ownKey)!)).sort().join(',') === 'action,request_id,state', 'Storage contiene campos adicionales');
     assert(!decisionButton('Aprobar'), 'Incierto permite elegir otra acción');
     await act(async () => root!.unmount()); root = undefined;
     await mount(client); await until(() => { const button = decisionButton('Reintentar el mismo intento'); return button && !button.disabled; });
@@ -225,6 +257,41 @@ async function run() {
     assert(!sessionStorage.getItem(ownKey), 'No se resolvió espera');
     await until(() => host.querySelectorAll('[aria-label="Decisión registrada"]').length === 2);
     assert(host.querySelectorAll('[aria-label="Decisión registrada"]').length === 2, 'Falta decisión en selección/historial');
+  });
+  await check('timeout con consulta fallida recupera tras remontar; Consultar reconoce su Decision sin otro POST', async () => {
+    sessionStorage.removeItem(ownKey);
+    let saved: Decision | null = null;
+    let readable = false;
+    intercept = ({ url, options }) => {
+      if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) {
+        saved = decisionFrom(String(options.body));
+        return Promise.reject(new DOMException('Timeout tras aceptar', 'TimeoutError'));
+      }
+      if (saved && !readable && url.pathname === `/api/versions/${version.id}/`) {
+        return Promise.reject(new TypeError('Consulta temporalmente inaccesible'));
+      }
+    };
+    await mount(client); await clickDecision('Aprobar');
+    await until(() => has('No se pudo consultar el resultado.'));
+    const original = readDecisionAttempt(client.id, version.id)!;
+    assert(saved && saved.request_id === original.request_id && saved.action === original.action, 'Se perdió identidad');
+    await act(async () => root!.unmount()); root = undefined;
+    // Initial detail must load before the restored panel attempts reconciliation.
+    let detailReads = 0;
+    intercept = ({ url, options }) => {
+      if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) throw Error('Consultar repitió POST');
+      if (url.pathname === `/api/versions/${version.id}/` && ++detailReads > 1 && !readable) {
+        return Promise.reject(new TypeError('Consulta temporalmente inaccesible'));
+      }
+    };
+    await mount(client); await until(() => has('No se pudo consultar el resultado.'));
+    assert(readDecisionAttempt(client.id, version.id)?.request_id === original.request_id, 'Recargar cambió clave');
+    readable = true;
+    versions = [{ ...version, status: 'aprobada', decision: saved }, nextVersion];
+    await clickDecision('Consultar resultado');
+    await until(() => has('Decisión confirmada.'));
+    assert(decisionPosts().length === 1 && !sessionStorage.getItem(ownKey), 'Consulta no resolvió sin duplicar');
+    await until(() => host.querySelectorAll('[aria-label="Decisión registrada"]').length === 2);
   });
   await check('409 conserva mensaje definitivo aunque falle consulta; no hay otra clave ni envío', async () => {
     sessionStorage.removeItem(ownKey);
@@ -254,18 +321,57 @@ async function run() {
     assert(sessionStorage.getItem(ownKey), 'Se borró intento de cuenta anterior');
     sessionStorage.removeItem(ownKey);
   });
+  await check('otra cuenta cliente no muestra ni reutiliza intento ajeno sobre la misma versión', async () => {
+    sessionStorage.removeItem(ownKey);
+    const second = { ...client, id: '00000000-0000-4000-8000-000000000003', username: 'segundo.fixture' };
+    const secondKey = decisionAttemptKey(second.id, version.id);
+    const late = deferred();
+    intercept = ({ url, options }) => url.pathname.endsWith('/decisions/') && options.method === 'POST' ? late.promise : undefined;
+    await mount(client); await clickDecision('Solicitar cambios');
+    const first = readDecisionAttempt(client.id, version.id)!;
+    await act(async () => switchAccount(second)); await until(() => decisionButton('Aprobar'));
+    assert(!has('Intento pendiente:') && !decisionButton('Reintentar el mismo intento'), 'Mostró intento ajeno');
+    await clickDecision('Aprobar');
+    const secondAttempt = readDecisionAttempt(second.id, version.id)!;
+    assert(secondAttempt.request_id !== first.request_id && secondAttempt.action === 'aprobar', 'Reutilizó intento ajeno');
+    assert(readDecisionAttempt(client.id, version.id)?.request_id === first.request_id, 'Alteró intento anterior');
+    assert(decisionPosts().length === 2, 'Se enviaron intentos automáticos');
+    await act(async () => logoutAccount());
+    assert(!sessionStorage.getItem(secondKey) && sessionStorage.getItem(ownKey), 'Logout limpió otra cuenta');
+    assert(!decisionButton('Reintentar el mismo intento') && !has('Intento pendiente:'), 'Logout sigue mostrando intento');
+    sessionStorage.removeItem(ownKey);
+  });
   await check('logout confirmado limpia solo intentos de su cuenta', async () => {
     sessionStorage.removeItem(ownKey);
     await mount(client);
     const attempt = { request_id: crypto.randomUUID(), action: 'aprobar' as const, state: 'uncertain' as const };
     writeDecisionAttempt(client.id, version.id, attempt);
     writeDecisionAttempt(team.id, version.id, attempt);
+    sessionStorage.setItem('entregahub:fixture:unrelated', 'conservar');
     await act(async () => logoutAccount());
     assert(!sessionStorage.getItem(ownKey), 'Logout conserva intentos propios');
     assert(readDecisionAttempt(team.id, version.id), 'Logout eliminó intentos de otra cuenta');
+    assert(sessionStorage.getItem('entregahub:fixture:unrelated') === 'conservar', 'Logout limpió storage global');
     sessionStorage.removeItem(decisionAttemptKey(team.id, version.id));
+    sessionStorage.removeItem('entregahub:fixture:unrelated');
   });
-  results.textContent += '\nTodas las comprobaciones pasaron.';
-  document.documentElement.dataset.result = 'passed';
+  await check('timeout prepara intento persistido antes de recargar realmente la página', async () => {
+    sessionStorage.removeItem(ownKey);
+    let saved: Decision | null = null;
+    intercept = ({ url, options }) => {
+      if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) {
+        saved = decisionFrom(String(options.body));
+        return Promise.reject(new DOMException('Timeout tras aceptar', 'TimeoutError'));
+      }
+      if (saved && url.pathname === `/api/versions/${version.id}/`) return Promise.reject(new TypeError('Consulta inaccesible'));
+    };
+    await mount(client); await clickDecision('Aprobar');
+    await until(() => has('No se pudo consultar el resultado.'));
+    assert(saved && readDecisionAttempt(client.id, version.id)?.request_id === saved.request_id, 'No persistió intento');
+    sessionStorage.setItem(reloadKey, JSON.stringify({ body: String(decisionPosts()[0].options.body), decision: saved }));
+  });
+  const saved = JSON.parse(sessionStorage.getItem(reloadKey)!);
+  sessionStorage.setItem(reloadKey, JSON.stringify({ ...saved, results: results.textContent }));
+  window.location.reload();
 }
 void run().catch(() => { document.documentElement.dataset.result = 'failed'; });

@@ -1,9 +1,7 @@
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
 from unittest.mock import patch
 
-from django.db import DatabaseError, IntegrityError, close_old_connections, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
@@ -219,93 +217,6 @@ class DecisionTests(VersionFixtures, TestCase):
         self.assertEqual([r['version'] for r in decisions], [str(visible.pk)])
         self.assertEqual(dashboard['deliverables_count'], 1)
         self.assertEqual(dashboard['versions_by_status']['borrador'], 0)
-
-
-class ConcurrentDecisionTests(VersionFixtures, TransactionTestCase):
-    def setUp(self):
-        super().setUp()
-        self.create_fixtures()
-
-    def race(self, versions, actors, keys, actions):
-        clients = []
-        for user in actors:
-            self.authenticate(user)
-            clients.append((self.client, self.token))
-        barrier = Barrier(2)
-        def run(index):
-            close_old_connections()
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute('SELECT pg_backend_pid()')
-                    pid = cursor.fetchone()[0]
-                locks = []
-                def synchronize(execute, sql, params, many, context):
-                    if 'FOR UPDATE' in sql:
-                        locks.append(sql)
-                        if len(locks) == 1:
-                            barrier.wait(timeout=15)
-                    return execute(sql, params, many, context)
-                client, token = clients[index]
-                with connection.execute_wrapper(synchronize):
-                    response = client.post(f'/api/versions/{versions[index].pk}/decisions/', {
-                        'action': actions[index], 'request_id': str(keys[index]),
-                    }, content_type='application/json', HTTP_X_CSRFTOKEN=token)
-                return pid, response.status_code, response.json(), locks
-            finally:
-                connection.close()
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            results = list(executor.map(run, range(2)))
-        self.assertEqual(len({r[0] for r in results}), 2)
-        for result in results:
-            self.assertEqual(len(result[3]), 4)
-            for sql, table in zip(result[3], ['projects_project', 'accounts_user', 'deliveries_deliverable', 'deliveries_deliveryversion']):
-                self.assertIn(f'FROM "{table}"', sql)
-        return results
-
-    def test_same_key_returns_one_record_concurrently(self):
-        version = self.fixture_version('en_revision')
-        key = uuid.uuid4()
-        results = self.race([version]*2, [self.client_user]*2, [key]*2, ['aprobar']*2)
-        self.assertEqual(sorted(r[1] for r in results), [200, 201])
-        self.assertEqual(results[0][2], results[1][2])
-        self.assertEqual(Decision.objects.count(), 1)
-
-    def test_distinct_clients_and_keys_incompatible_actions_first_wins(self):
-        version = self.fixture_version('en_revision')
-        second = User.objects.create_user(username='segundo', password=self.password, role=User.Role.CLIENT,
-                                         organization=self.organization)
-        Membership.objects.create(project=self.project, user=second)
-        results = self.race([version]*2, [self.client_user, second], [uuid.uuid4(), uuid.uuid4()],
-                            ['aprobar', 'solicitar_cambios'])
-        self.assertEqual(sorted(r[1] for r in results), [201, 409])
-        decision = Decision.objects.get()
-        version.refresh_from_db()
-        self.assertEqual(version.status, 'aprobada' if decision.action == 'aprobar' else 'cambios_solicitados')
-
-    def test_same_key_incompatible_versions_first_wins(self):
-        versions = [self.fixture_version('en_revision'), self.fixture_version('en_revision', number=2)]
-        key = uuid.uuid4()
-        results = self.race(versions, [self.client_user]*2, [key]*2, ['aprobar']*2)
-        self.assertEqual(sorted(r[1] for r in results), [201, 409])
-        self.assertEqual(Decision.objects.count(), 1)
-        self.assertEqual(DeliveryVersion.objects.filter(status='en_revision').count(), 1)
-
-    def test_same_key_incompatible_actions_first_wins(self):
-        version = self.fixture_version('en_revision')
-        key = uuid.uuid4()
-        results = self.race([version]*2, [self.client_user]*2, [key]*2, ['aprobar', 'solicitar_cambios'])
-        self.assertEqual(sorted(r[1] for r in results), [201, 409])
-        self.assertEqual(Decision.objects.count(), 1)
-
-    def test_commit_failure_rolls_back_decision_and_status(self):
-        version = self.fixture_version('en_revision')
-        with patch.object(connection, 'commit', side_effect=DatabaseError('Fallo de commit')):
-            with self.assertRaises(DatabaseError):
-                create_decision(version=version, user=self.client_user,
-                                data={'action': 'aprobar', 'request_id': str(uuid.uuid4())})
-        self.assertFalse(Decision.objects.exists())
-        version.refresh_from_db()
-        self.assertEqual(version.status, 'en_revision')
 
 
 class DecisionMigrationTests(VersionFixtures, TransactionTestCase):

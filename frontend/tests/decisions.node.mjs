@@ -222,6 +222,45 @@ test('fallo incierto persiste acción/clave y reintenta el mismo contenido tras 
   assert.equal(updates[0].status, 'cambios_solicitados'); restored.unmount();
 });
 
+test('timeout conserva identidad en storage; recargar y consultar reconoce exactamente su Decision', async () => {
+  setup();
+  let saved;
+  let readable = false;
+  handler = async (url, options) => {
+    if (options.method === 'POST') {
+      saved = accepted(JSON.parse(options.body));
+      const error = new Error('Timeout de transporte'); error.name = 'TimeoutError'; throw error;
+    }
+    if (!readable) throw new TypeError('Consulta temporalmente inaccesible');
+    return response({ ...version, status: 'aprobada', decision: saved });
+  };
+  const first = panel(); await click(first, 'Aprobar');
+  const body = JSON.parse(posts()[0].options.body);
+  const key = attempts.decisionAttemptKey(client.id, version.id);
+  assert.deepEqual(JSON.parse(storage.get(key)), { ...body, state: 'uncertain' });
+  assert.equal(stored(randomUUID()), null); assert.equal(stored(client.id, randomUUID()), null);
+  first.unmount();
+  const reloaded = panel(); reloaded.render(); await tick();
+  assert.equal(stored().request_id, body.request_id);
+  assert.equal(stored().action, body.action);
+  readable = true;
+  await click(reloaded, 'Consultar resultado');
+  assert.equal(updates[0].decision.id, saved.id);
+  assert.equal(stored(), null); assert.equal(posts().length, 1); assert.equal(uuidCalls, 1);
+  assert.match(text(reloaded.render()), /Decisión confirmada/); reloaded.unmount();
+});
+
+test('reconocer Decision exige actor, versión, acción y clave coincidentes', () => {
+  setup();
+  const attempt = { request_id: randomUUID(), action: 'aprobar', state: 'uncertain' };
+  const decision = accepted(attempt);
+  assert.equal(attempts.matchesDecision(decision, client.id, version.id, attempt), true);
+  for (const changed of [{ actor: randomUUID() }, { version: randomUUID() },
+    { action: 'solicitar_cambios' }, { request_id: randomUUID() }]) {
+    assert.equal(attempts.matchesDecision({ ...decision, ...changed }, client.id, version.id, attempt), false);
+  }
+});
+
 test('consulta fallida y 409 resuelven espera sin generar otra clave ni reenviar', async () => {
   setup();
   handler = async (url, options) => {
