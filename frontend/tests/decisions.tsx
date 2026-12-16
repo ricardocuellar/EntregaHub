@@ -261,20 +261,21 @@ async function run() {
   });
   await check('timeout con consulta fallida recupera tras remontar; Consultar reconoce su Decision sin otro POST', async () => {
     sessionStorage.removeItem(ownKey);
-    let saved: Decision | null = null;
+    const accepted: { decision: Decision | null } = { decision: null };
     let readable = false;
     intercept = ({ url, options }) => {
       if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) {
-        saved = decisionFrom(String(options.body));
+        accepted.decision = decisionFrom(String(options.body));
         return Promise.reject(new DOMException('Timeout tras aceptar', 'TimeoutError'));
       }
-      if (saved && !readable && url.pathname === `/api/versions/${version.id}/`) {
+      if (accepted.decision && !readable && url.pathname === `/api/versions/${version.id}/`) {
         return Promise.reject(new TypeError('Consulta temporalmente inaccesible'));
       }
     };
     await mount(client); await clickDecision('Aprobar');
     await until(() => has('No se pudo consultar el resultado.'));
     const original = readDecisionAttempt(client.id, version.id)!;
+    const saved = accepted.decision;
     assert(saved && saved.request_id === original.request_id && saved.action === original.action, 'Se perdió identidad');
     await act(async () => root!.unmount()); root = undefined;
     // Initial detail must load before the restored panel attempts reconciliation.
@@ -358,16 +359,17 @@ async function run() {
   });
   await check('timeout prepara intento persistido antes de recargar realmente la página', async () => {
     sessionStorage.removeItem(ownKey);
-    let saved: Decision | null = null;
+    const accepted: { decision: Decision | null } = { decision: null };
     intercept = ({ url, options }) => {
       if (options.method === 'POST' && url.pathname.endsWith('/decisions/')) {
-        saved = decisionFrom(String(options.body));
+        accepted.decision = decisionFrom(String(options.body));
         return Promise.reject(new DOMException('Timeout tras aceptar', 'TimeoutError'));
       }
-      if (saved && url.pathname === `/api/versions/${version.id}/`) return Promise.reject(new TypeError('Consulta inaccesible'));
+      if (accepted.decision && url.pathname === `/api/versions/${version.id}/`) return Promise.reject(new TypeError('Consulta inaccesible'));
     };
     await mount(client); await clickDecision('Aprobar');
     await until(() => has('No se pudo consultar el resultado.'));
+    const saved = accepted.decision;
     assert(saved && readDecisionAttempt(client.id, version.id)?.request_id === saved.request_id, 'No persistió intento');
     sessionStorage.setItem(reloadKey, JSON.stringify({ body: String(decisionPosts()[0].options.body), decision: saved }));
   });
