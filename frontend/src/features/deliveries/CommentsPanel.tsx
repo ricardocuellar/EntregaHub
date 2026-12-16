@@ -37,7 +37,7 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
   const [fields, setFields] = useState<Record<string, string[]>>({});
   const [uncertain, setUncertain] = useState(false);
   const [checked, setChecked] = useState(false);
-  const [closed, setClosed] = useState(false);
+  const [closed, setClosed] = useState<number | null>(null);
   const sending = useRef(false);
   const mutation = useRef<AbortController | null>(null);
   const panel = useRef<HTMLElement>(null);
@@ -48,7 +48,8 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
   const textId = useId();
   useEffect(() => () => mutation.current?.abort(), []);
   const team = role === 'administrador' || role === 'colaborador';
-  const canComment = !closed && (version.status === 'en_revision' || version.status === 'cambios_solicitados'
+  const commentsLocked = version.comments_locked || version.status === 'aprobada' || closed === 409;
+  const canComment = !closed && !commentsLocked && (version.status === 'en_revision' || version.status === 'cambios_solicitados'
     || (team && version.status === 'borrador'));
 
   useEffect(() => {
@@ -133,7 +134,7 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
         setFields(fields);
         setError(apiErrorMessage(error, 'No se pudo publicar el comentario.', fields));
         if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
-          setClosed(true);
+          setClosed(error.status);
           reload();
         }
       }
@@ -150,7 +151,8 @@ export function CommentsPanel({ version, role }: { version: DeliveryVersion; rol
       heading.current?.focus();
     }} />
     {team && version.status === 'borrador' && <p>Los comentarios del borrador son internos y seguirán ocultos al cliente al enviar a revisión.</p>}
-    {!canComment && <p role="status">Esta versión no admite nuevos comentarios o ya no tienes acceso.</p>}
+    {commentsLocked ? <p role="status">Los comentarios están cerrados porque esta versión o una posterior del mismo entregable fue aprobada. La conversación se conserva.</p>
+      : !canComment && <p role="status">Esta versión no admite nuevos comentarios o ya no tienes acceso.</p>}
     {canComment && <form onSubmit={submit} aria-busy={busy}>
       <fieldset disabled={busy || uncertain || !canComment} className="admin-fields">
         <label htmlFor={textId}>Comentario

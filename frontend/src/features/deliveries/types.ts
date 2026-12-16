@@ -20,6 +20,7 @@ export type DeliveryVersion = {
   author_name: string;
   created_at: string;
   status: 'borrador' | 'en_revision' | 'cambios_solicitados' | 'aprobada';
+  comments_locked: boolean;
   download_url: string;
   submitted_by: string | null;
   submitted_at: string | null;

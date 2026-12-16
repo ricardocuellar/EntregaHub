@@ -2,6 +2,7 @@ from django.urls import reverse
 from rest_framework import serializers
 
 from deliveries.models import Comment, Decision, Deliverable, DeliveryVersion
+from deliveries.queries import comments_locked
 from deliveries.validators import validate_pdf
 
 
@@ -97,6 +98,7 @@ class DecisionInputSerializer(serializers.Serializer):
 
 
 class DeliveryVersionSerializer(serializers.ModelSerializer):
+    comments_locked = serializers.SerializerMethodField()
     decision = DecisionSerializer(read_only=True, allow_null=True)
     submitted_by = serializers.PrimaryKeyRelatedField(
         read_only=True, pk_field=serializers.UUIDField(format="hex_verbose"),
@@ -114,9 +116,14 @@ class DeliveryVersionSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeliveryVersion
         fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
-                  'download_url', 'pdf', 'submitted_by', 'submitted_at', 'decision']
+                  'download_url', 'pdf', 'submitted_by', 'submitted_at', 'decision', 'comments_locked']
         read_only_fields = ['id', 'deliverable', 'number', 'author', 'author_name', 'created_at', 'status',
-                            'download_url', 'submitted_by', 'submitted_at', 'decision']
+                            'download_url', 'submitted_by', 'submitted_at', 'decision', 'comments_locked']
+
+    def get_comments_locked(self, version):
+        if hasattr(version, 'comments_locked'):
+            return version.comments_locked
+        return comments_locked(version)
 
     def get_author_name(self, version):
         return version.author.first_name or version.author.username

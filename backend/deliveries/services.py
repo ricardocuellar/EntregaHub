@@ -6,7 +6,7 @@ from rest_framework.generics import get_object_or_404
 
 from accounts.models import User
 from deliveries.models import Decision, Deliverable, DeliveryVersion
-from deliveries.queries import visible_versions
+from deliveries.queries import comments_locked, visible_versions
 from deliveries.serializers import (
     CommentSerializer, DecisionInputSerializer, DecisionSerializer, DeliveryVersionSerializer,
 )
@@ -34,7 +34,7 @@ class CommentConflict(APIException):
 
 def ensure_commentable(version):
     if version.status not in [DeliveryVersion.Status.DRAFT, DeliveryVersion.Status.IN_REVIEW,
-                              DeliveryVersion.Status.CHANGES_REQUESTED]:
+                              DeliveryVersion.Status.CHANGES_REQUESTED] or comments_locked(version):
         raise CommentConflict()
 
 
@@ -56,6 +56,8 @@ def create_comment(*, version, user, data):
             visible_versions(current_user).select_for_update(of=('self',)),
             pk=version.pk, deliverable=deliverable,
         )
+        # Requery after the shared locks: a later version may have been approved
+        # while this request waited. Never authorize from the preflight snapshot.
         ensure_commentable(locked)
         serializer = CommentSerializer(data=data)
         serializer.is_valid(raise_exception=True)

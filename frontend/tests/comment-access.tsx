@@ -18,6 +18,7 @@ const client = { id: '00000000-0000-4000-8000-000000000002', username: 'cliente.
 const version: DeliveryVersion = {
   id: '00000000-0000-4000-8000-000000000020', deliverable, number: 1,
   author: team.id, author_name: team.name, created_at: '2026-12-01T10:00:00Z', status: 'en_revision',
+  comments_locked: false,
   download_url: '/api/versions/00000000-0000-4000-8000-000000000020/download/',
   submitted_by: null, submitted_at: null, decision: null,
 };

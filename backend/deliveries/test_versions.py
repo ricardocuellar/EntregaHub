@@ -127,7 +127,8 @@ class VersionApiTests(VersionFixtures, TestCase):
         self.assertLessEqual(version.created_at, after)
         data = response.json()
         self.assertEqual(set(data), {'id', 'deliverable', 'number', 'author', 'author_name', 'created_at',
-                                    'status', 'download_url', 'submitted_by', 'submitted_at', 'decision'})
+                                    'status', 'download_url', 'submitted_by', 'submitted_at', 'decision', 'comments_locked'})
+        self.assertIs(data['comments_locked'], False)
         self.assertEqual(data['id'], str(version.pk))
         self.assertEqual(data['deliverable'], str(self.deliverable.pk))
         self.assertEqual(data['author'], str(self.collaborator.pk))
@@ -147,7 +148,7 @@ class VersionApiTests(VersionFixtures, TestCase):
             'id': str(uuid.uuid4()), 'deliverable': str(self.other_deliverable.pk), 'number': '7',
             'author': str(self.admin.pk), 'author_name': 'Suplantado',
             'created_at': '2000-01-01T00:00:00Z', 'status': 'aprobada',
-            'download_url': '/archivo-recibido.pdf',
+            'download_url': '/archivo-recibido.pdf', 'comments_locked': 'false',
             'submitted_by': str(self.admin.pk), 'submitted_at': '2000-01-01T00:00:00Z',
         }.items():
             for supplied in (value, ''):

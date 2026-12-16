@@ -86,7 +86,8 @@ export function DecisionPanel({ version, user, onUpdated }: {
       if (controller.signal.aborted) return;
       if (!matchesDecision(decision, user.id, version.id, current)) throw new Error('Respuesta incierta.');
       finish('Decisión confirmada.');
-      onUpdated({ ...version, decision, status: decision.action === 'aprobar' ? 'aprobada' : 'cambios_solicitados' });
+      onUpdated({ ...version, decision, status: decision.action === 'aprobar' ? 'aprobada' : 'cambios_solicitados',
+        comments_locked: version.comments_locked || decision.action === 'aprobar' });
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 409) {

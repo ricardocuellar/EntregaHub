@@ -47,7 +47,9 @@ class CommentAccessTests(VersionFixtures, TestCase):
     def test_list_detail_and_post_matrix_by_actor_project_and_state(self):
         fixtures = []
         for deliverable in (self.deliverable, self.other_deliverable, self.foreign_deliverable):
-            for number, state in enumerate(DeliveryVersion.Status.values, 10):
+            # Keep the approved fixture older than the open versions so this
+            # access matrix retains its positive comment cases for every role.
+            for number, state in enumerate(reversed(DeliveryVersion.Status.values), 10):
                 version = self.fixture_version(state, number=number, deliverable=deliverable)
                 public = Comment.objects.create(version=version, author=self.admin,
                                                 text='Visible anterior', is_internal=False)

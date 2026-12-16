@@ -115,6 +115,7 @@ const row = {
 const version = {
   id: '5100e1c3-ac7f-415d-a42a-859b711247d6', deliverable, number: 1,
   author: user.id, author_name: 'Prueba', created_at: row.created_at, status: 'en_revision',
+  comments_locked: false,
   download_url: '/api/versions/5100e1c3-ac7f-415d-a42a-859b711247d6/download/',
 };
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
@@ -177,6 +178,35 @@ test('POST legítimo recorta texto y usa únicamente text, sesión, CSRF y no-st
   assert.equal(find(h, n => n.type === 'textarea').props.value, '');
   assert.match(text(h.tree), /Comentario publicado/);
   h.unmount();
+});
+
+test('comments_locked cierra versiones anteriores para todos los roles y conserva conversación', async () => {
+  setup();
+  for (const role of ['administrador', 'colaborador', 'cliente']) {
+    const props = { version: { ...version, status: 'cambios_solicitados' }, role };
+    const h = harness(CommentsPanel, props);
+    fill(h, 'Pendiente sin publicar');
+    const node = listNode(h);
+    const list = harness(node.type, node.props);
+    list.render(); await tick();
+    assert.match(text(list.render()), /Legítimo/);
+    props.version = { ...props.version, comments_locked: true };
+    assert.equal(form(h), undefined);
+    assert.equal(listNode(h).type, node.type);
+    assert.equal(listNode(h).key, node.key);
+    assert.match(text(h.tree), /posterior del mismo entregable fue aprobada/);
+    assert.match(text(h.tree), /La conversación se conserva/);
+    assert.match(text(list.render()), /Legítimo/);
+    list.unmount(); h.unmount();
+
+    // V3 receives its own server flag, independent of V2's approval.
+    for (const status of ['borrador', 'en_revision']) {
+      const later = harness(CommentsPanel, { version: { ...version, number: 3, status, comments_locked: false }, role });
+      assert.equal(Boolean(form(later)), status !== 'borrador' || role !== 'cliente');
+      later.unmount();
+    }
+  }
+  assert.equal(calls.some(c => c.options.method === 'POST'), false);
 });
 
 test('vacío, espacios y más de 2000 caracteres no envían solicitudes', async () => {

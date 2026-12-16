@@ -123,7 +123,7 @@ class ApprovalIntegrityTests(ApprovalJourney, TestCase):
         self.assertLessEqual(before, saved.created_at)
         self.assertLessEqual(saved.created_at, timezone.now())
         approved = self.checked_json(self.client.get(self.detail_url(version)))
-        self.assertEqual(approved, {**review, 'status': 'aprobada', 'decision': decision})
+        self.assertEqual(approved, {**review, 'status': 'aprobada', 'decision': decision, 'comments_locked': True})
         current = self.snapshot(version)
         self.assertEqual(current['version'], {**previous['version'], 'status': 'aprobada'})
         for field in ('comments', 'files', 'sha256'):
@@ -222,6 +222,66 @@ class ApprovalIntegrityTests(ApprovalJourney, TestCase):
                         self.assertEqual(self.checked_json(self.client.get(self.versions_url()))['results'], [approved])
         self.assertEqual(self.snapshot(version), frozen)
 
+    def test_approval_locks_earlier_versions_only_in_same_deliverable(self):
+        version, _, internal, public = self.reviewed()
+        self.authenticate(self.client_user)
+        self.checked_json(self.approve(version, action='solicitar_cambios'), 201)
+        # Even a higher approved number in the same project must not cross deliverables.
+        other = self.fixture_version('en_revision', number=99,
+                                     deliverable=self.make_deliverable(self.project))
+        self.checked_json(self.approve(other), 201)
+        new, _ = self.upload_draft(pdf_bytes(width=240))
+        for state in ('borrador', 'en_revision'):
+            if state == 'en_revision':
+                self.authenticate(self.collaborator)
+                self.checked_json(self.submit(new))
+            for user in (self.admin, self.collaborator, self.client_user):
+                self.authenticate(user)
+                public.append(self.checked_json(self.comment(version, f'V2 {state}: {user.role}'), 201))
+        frozen = self.snapshot(version)
+        self.authenticate(self.client_user)
+        self.checked_json(self.approve(new), 201)
+        self.assertEqual(self.snapshot(version), frozen)
+        for user in (self.admin, self.collaborator, self.client_user):
+            self.comments_visible_to(version, user, public if user == self.client_user else [internal, *public])
+            for target in (version, new):
+                self.checked_json(self.comment(target, 'Cerrada por aprobación'), 409)
+                detail = self.checked_json(self.client.get(self.detail_url(target)))
+                self.assertIs(detail['comments_locked'], True)
+                # The closed-object response takes precedence over invalid JSON/text.
+                for body in ('{', '{"text":""}'):
+                    self.checked_json(self.client.post(self.comment_url(target), body,
+                                      content_type='application/json', HTTP_X_CSRFTOKEN=self.token), 409)
+            self.assertEqual(self.snapshot(version), frozen)
+            self.download(version, pdf_bytes(width=120))
+            self.download(new, pdf_bytes(width=240))
+            rows = self.checked_json(self.client.get(self.versions_url()))['results']
+            self.assertEqual([r['comments_locked'] for r in rows], [True, True])
+        self.authenticate(self.outsider)
+        self.checked_json(self.comment(version, 'Sin acceso'), 404)
+        self.assertEqual(self.snapshot(version), frozen)
+
+        later, draft = self.upload_draft(pdf_bytes(width=360))
+        self.assertEqual(later.number, 3)
+        self.assertIs(draft['comments_locked'], False)
+        for state in ('borrador', 'en_revision'):
+            if state == 'en_revision':
+                self.authenticate(self.collaborator)
+                self.assertIs(self.checked_json(self.submit(later))['comments_locked'], False)
+            for user in (self.admin, self.collaborator, self.client_user):
+                self.authenticate(user)
+                hidden = state == 'borrador' and user == self.client_user
+                comment = self.checked_json(self.comment(later, f'V3 {state}: {user.role}'),
+                                            404 if hidden else 201)
+                if hidden:
+                    self.checked_json(self.client.get(self.detail_url(later)), 404)
+                else:
+                    self.assertEqual(comment['is_internal'], state == 'borrador')
+                    self.assertIs(self.checked_json(self.client.get(self.detail_url(later)))['comments_locked'], False)
+        visible = self.checked_json(self.client.get(self.comment_url(later)))['results']
+        self.assertEqual(len(visible), 3)
+        self.assertTrue(all(not row['is_internal'] for row in visible))
+
 
 class CommentApprovalConcurrencyTests(ApprovalJourney, TransactionTestCase):
     def setUp(self):
@@ -229,9 +289,16 @@ class CommentApprovalConcurrencyTests(ApprovalJourney, TransactionTestCase):
         self.assertEqual(connection.vendor, 'postgresql')
         self.create_fixtures()
 
-    def ordered_race(self, first_action):
+    def ordered_race(self, first_action, later_approval=False):
         version, _, internal, public = self.reviewed()
+        approval_version = version
+        if later_approval:
+            self.authenticate(self.client_user)
+            self.checked_json(self.approve(version, action='solicitar_cambios'), 201)
+            approval_version, _ = self.upload_draft(pdf_bytes(width=240))
+            self.checked_json(self.submit(approval_version))
         before = self.snapshot(version)
+        decision_count = Decision.objects.count()
         clients = {}
         for action in ('approve', 'comment'):
             self.authenticate(self.client_user)
@@ -265,7 +332,7 @@ class CommentApprovalConcurrencyTests(ApprovalJourney, TransactionTestCase):
                 client, token = clients[action]
                 with connection.execute_wrapper(synchronize):
                     if action == 'approve':
-                        response = client.post(self.decision_url(version), {
+                        response = client.post(self.decision_url(approval_version), {
                             'action': 'aprobar', 'request_id': str(uuid.uuid4()),
                         }, content_type='application/json', HTTP_X_CSRFTOKEN=token)
                     else:
@@ -291,10 +358,13 @@ class CommentApprovalConcurrencyTests(ApprovalJourney, TransactionTestCase):
         accepted = first_action == 'comment'
         comment = self.checked_json(results['comment'][1], 201 if accepted else 409)
         after = self.snapshot(version)
-        self.assertEqual(after['version'], {**before['version'], 'status': 'aprobada'})
+        self.assertEqual(after['version'], before['version'] if later_approval
+                         else {**before['version'], 'status': 'aprobada'})
+        if later_approval:
+            self.assertEqual(after['decision'], before['decision'])
         self.assertEqual(after['files'], before['files'])
         self.assertEqual(after['sha256'], before['sha256'])
-        self.assertEqual(Decision.objects.count(), 1)
+        self.assertEqual(Decision.objects.count(), decision_count + 1)
         self.assertEqual(Comment.objects.count(), len(before['comments']) + int(accepted))
         for previous in before['comments']:
             self.assertEqual(Comment.objects.filter(pk=previous['id']).values().get(), previous)
@@ -304,8 +374,10 @@ class CommentApprovalConcurrencyTests(ApprovalJourney, TransactionTestCase):
         for user in (self.admin, self.collaborator, self.client_user):
             self.comments_visible_to(version, user, public if user == self.client_user else [internal, *public])
             detail = self.checked_json(self.client.get(self.detail_url(version)))
-            self.assertEqual(detail['status'], 'aprobada')
-            self.assertEqual(detail['decision'], decision)
+            self.assertEqual(detail['status'], 'cambios_solicitados' if later_approval else 'aprobada')
+            self.assertEqual(detail['decision']['action'], 'solicitar_cambios' if later_approval else 'aprobar')
+            approved_detail = self.checked_json(self.client.get(self.detail_url(approval_version)))
+            self.assertEqual(approved_detail['decision'], decision)
             self.checked_json(self.comment(version, 'Ya observada aprobada'), 409)
             self.assertEqual(self.snapshot(version), after)
             self.download(version, pdf_bytes(width=120))
@@ -315,3 +387,9 @@ class CommentApprovalConcurrencyTests(ApprovalJourney, TransactionTestCase):
 
     def test_comment_commits_first_is_preserved_then_approval_succeeds(self):
         self.ordered_race('comment')
+
+    def test_later_approval_commits_first_waiting_earlier_comment_is_rejected(self):
+        self.ordered_race('approve', later_approval=True)
+
+    def test_earlier_comment_commits_first_is_preserved_by_later_approval(self):
+        self.ordered_race('comment', later_approval=True)
